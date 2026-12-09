@@ -35,6 +35,40 @@ export const PLAN_RANK: Record<UserPlan, number> = {
   ultra: 3,
 };
 
+export interface PlanQuotaLimits {
+  dailyMessages: number | null;
+  dailyImages: number | null;
+  dailyVoiceSessions: number | null;
+  videoIncluded: boolean;
+}
+
+export const PLAN_LIMITS: Record<UserPlan, PlanQuotaLimits> = {
+  free: {
+    dailyMessages: 15,
+    dailyImages: 2,
+    dailyVoiceSessions: 1,
+    videoIncluded: false,
+  },
+  plus: {
+    dailyMessages: null,
+    dailyImages: 15,
+    dailyVoiceSessions: null,
+    videoIncluded: false,
+  },
+  pro: {
+    dailyMessages: null,
+    dailyImages: null,
+    dailyVoiceSessions: null,
+    videoIncluded: true,
+  },
+  ultra: {
+    dailyMessages: null,
+    dailyImages: null,
+    dailyVoiceSessions: null,
+    videoIncluded: true,
+  },
+};
+
 export function hasPlanAccess(currentPlan: UserPlan | undefined, requiredPlan: UserPlan): boolean {
   const rank = PLAN_RANK[currentPlan || 'free'] ?? 0;
   const reqRank = PLAN_RANK[requiredPlan] ?? 0;
@@ -187,8 +221,8 @@ export const TCHOUMI_PLANS: SubscriptionPlanDef[] = [
       en: '0 FCFA',
     },
     monthlyHint: {
-      fr: 'Gratuit à vie',
-      en: 'Free forever',
+      fr: 'Gratuit à vie · Quotas limités',
+      en: 'Free forever · Daily limits',
     },
     subtitle: {
       fr: 'Idéal pour découvrir Tchoumi IA',
@@ -198,18 +232,18 @@ export const TCHOUMI_PLANS: SubscriptionPlanDef[] = [
     modelsIncluded: ['Tchoumi Spark', 'Tchoumi Pulse'],
     features: {
       fr: [
-        'Accès à Tchoumi Spark & Tchoumi Pulse',
-        'Analyse de documents & code',
-        'Création d’images standard',
-        'Tchoumi Voice & historique sauvegardé',
-        'Génération de vidéo réservée au Plan Pro',
+        '15 messages IA / jour (Tchoumi Spark & Pulse)',
+        '2 créations d’images IA / jour',
+        '1 session Tchoumi Voice / jour',
+        'Analyse de documents & code standard',
+        'Génération de vidéo & modèles experts verrouillés',
       ],
       en: [
-        'Access to Tchoumi Spark & Tchoumi Pulse',
-        'Document & code analysis',
-        'Standard image generation',
-        'Tchoumi Voice & saved chat history',
-        'Video generation reserved for Pro Plan',
+        '15 AI messages / day (Tchoumi Spark & Pulse)',
+        '2 AI image generations / day',
+        '1 Tchoumi Voice session / day',
+        'Standard document & code analysis',
+        'AI video & expert models locked',
       ],
     },
   },
@@ -238,17 +272,17 @@ export const TCHOUMI_PLANS: SubscriptionPlanDef[] = [
     modelsIncluded: ['Tchoumi Spark', 'Tchoumi Pulse', 'Tchoumi Fable', 'Tchoumi Nova'],
     features: {
       fr: [
+        'Messages IA illimités + Tchoumi Voice illimité',
+        '15 images HD / jour (priorité rapide)',
         'Débloque Tchoumi Fable & Tchoumi Nova',
-        'Raisonnement mathématique & code avancé',
-        'Analyse DataEngine & graphiques étendus',
-        'Génération d’images haute netteté',
+        'Raisonnement mathématique & DataEngine avancé',
         'Génération de vidéo réservée au Plan Pro',
       ],
       en: [
+        'Unlimited AI messages + unlimited Tchoumi Voice',
+        '15 HD images / day (fast priority)',
         'Unlocks Tchoumi Fable & Tchoumi Nova',
-        'Advanced math reasoning & coding',
-        'Extended DataEngine analytics & charts',
-        'Sharp high-detail image generation',
+        'Advanced math reasoning & DataEngine charts',
         'Video generation reserved for Pro Plan',
       ],
     },
@@ -279,18 +313,18 @@ export const TCHOUMI_PLANS: SubscriptionPlanDef[] = [
     modelsIncluded: ['Tchoumi Titan', 'Tchoumi Fable', 'Tchoumi Nova', 'Tchoumi Pulse', 'Tchoumi Spark'],
     features: {
       fr: [
+        'Messages, Images & Tchoumi Voice 100 % illimités',
         'Génération de Vidéo IA (Exclusivité Pro+)',
         'Débloque Tchoumi Titan (Vision & Architecture)',
-        'Analyse DataEngine illimitée & exports',
-        'Neuro-imagerie & DICOM haute résolution',
-        'Support direct avec le Fondateur',
+        'Neuro-imagerie IRM / DICOM & DataEngine illimité',
+        'Badge PRO & support prioritaire Fondateur',
       ],
       en: [
+        '100% unlimited Messages, Images & Tchoumi Voice',
         'AI Video Generation (Pro+ Exclusive)',
         'Unlocks Tchoumi Titan (Vision & Architecture)',
-        'Unlimited DataEngine analytics & exports',
-        'High-resolution Neuroimaging & DICOM',
-        'Direct support from the Founder',
+        'MRI / DICOM Neuroimaging & unlimited DataEngine',
+        'PRO badge & priority Founder support',
       ],
     },
   },
@@ -326,18 +360,18 @@ export const TCHOUMI_PLANS: SubscriptionPlanDef[] = [
     ],
     features: {
       fr: [
-        'Accès exclusif à Tchoumi Sovereign',
-        'Génération de Vidéo IA HD prioritaire',
+        'Accès exclusif à Tchoumi Sovereign (Ultra)',
+        'Messages, Images, Vidéo HD & Voice illimités',
         'Capacité maximale DataEngine & IRM multi-séries',
         'Audits stratégiques & recherche approfondie',
-        'Accompagnement VIP dédié par le Fondateur',
+        'Badge ULTRA VIP & accompagnement dédié Fondateur',
       ],
       en: [
-        'Exclusive access to Tchoumi Sovereign',
-        'Priority HD AI Video Generation',
+        'Exclusive access to Tchoumi Sovereign (Ultra)',
+        'Unlimited Messages, Images, HD Video & Voice',
         'Maximum DataEngine & multi-series MRI capacity',
         'Strategic audits & deep research mode',
-        'Dedicated VIP support from the Founder',
+        'ULTRA VIP badge & dedicated Founder support',
       ],
     },
   },

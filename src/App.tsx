@@ -3,14 +3,26 @@ import { Sidebar } from './components/Sidebar';
 import { ChatArea } from './components/ChatArea';
 import { LoadingScreen } from './components/LoadingScreen';
 import { LiveVoiceModal, VoiceTranscriptTurn } from './components/LiveVoiceModal';
-import { Chat, Message, AppSettings, ModelProvider, User, Attachment, UserPlan } from './types';
+import { Chat, Message, AppSettings, User, Attachment, UserPlan, ActiveSubscriptionProof } from './types';
 import { callGeminiStream, generateImage, formatFriendlyErrorMessage } from './lib/ai';
-import { TCHOUMI_MODELS, getModelById, hasPlanAccess } from './lib/models';
+import { TCHOUMI_MODELS, PLAN_RANK, getModelById, getPlanById, hasPlanAccess } from './lib/models';
+import {
+  DailyUsage,
+  checkQuotaExceeded,
+  clearPendingSasPayCheckout,
+  getDailyUsage,
+  getLocalSubscriptionProof,
+  getPendingSasPayCheckout,
+  incrementDailyUsage,
+  saveLocalSubscriptionProof,
+  validateStoredSubscriptionProof,
+  verifySasPayCheckout,
+} from './lib/payments';
 import { motion, AnimatePresence } from 'motion/react';
 import { Menu, X, LogIn, Sparkles, ShieldCheck, Check, Lock, Cloud, Zap, ArrowRight } from 'lucide-react';
 import { auth, db, loginWithGoogle, logout, OperationType, handleFirestoreError, sanitizeForFirestore } from './firebase';
 import { onAuthStateChanged } from 'firebase/auth';
-import { collection, query, orderBy, onSnapshot, doc, setDoc, deleteDoc, addDoc, serverTimestamp, getDocs, writeBatch } from 'firebase/firestore';
+import { collection, query, orderBy, onSnapshot, doc, getDoc, setDoc, deleteDoc, addDoc, serverTimestamp, getDocs, writeBatch } from 'firebase/firestore';
 import { AI_NAME, AI_AVATAR_URL } from './constants';
 import { translations } from './lib/translations';
 
@@ -107,6 +119,10 @@ export default function App() {
   const [showLoginPrompt, setShowLoginPrompt] = useState(false);
   const [showLiveVoice, setShowLiveVoice] = useState(false);
   const [requestedUpgradePlan, setRequestedUpgradePlan] = useState<UserPlan | null>(null);
+  const [founderPlan, setFounderPlan] = useState<UserPlan>('free');
+  const [saspayPlan, setSaspayPlan] = useState<UserPlan>('free');
+  const [paymentBanner, setPaymentBanner] = useState<string | null>(null);
+  const [dailyUsage, setDailyUsage] = useState<DailyUsage>(() => getDailyUsage(null));
   const [activeChatId, setActiveChatId] = useState<string | null>(null);
   const [settings, setSettings] = useState<AppSettings>(() => {
     const saved = localStorage.getItem('tchoumi_settings');
@@ -149,6 +165,7 @@ export default function App() {
           displayName: firebaseUser.displayName,
           photoURL: firebaseUser.photoURL,
         });
+        setDailyUsage(getDailyUsage(firebaseUser.uid));
         setDoc(
           doc(db, 'users', firebaseUser.uid),
           sanitizeForFirestore({
@@ -164,6 +181,9 @@ export default function App() {
         });
       } else {
         setUser(null);
+        setFounderPlan('free');
+        setSaspayPlan('free');
+        setDailyUsage(getDailyUsage(null));
         setSettings(prev => ({ ...prev, plan: 'free' }));
       }
       setIsAuthReady(true);
@@ -171,10 +191,17 @@ export default function App() {
     return () => unsubscribe();
   }, []);
 
+  // Resolve effective plan from Founder registry + validated SasPay proof
+  useEffect(() => {
+    const bestPlan: UserPlan =
+      (PLAN_RANK[founderPlan] || 0) >= (PLAN_RANK[saspayPlan] || 0) ? founderPlan : saspayPlan;
+    setSettings((prev) => (prev.plan === bestPlan ? prev : { ...prev, plan: bestPlan }));
+  }, [founderPlan, saspayPlan]);
+
   // Sync user plan from Firestore (Plus / Pro / Ultra managed by founder)
   useEffect(() => {
     if (!user || !user.email) {
-      setSettings(prev => ({ ...prev, plan: 'free' }));
+      setFounderPlan('free');
       return;
     }
 
@@ -187,16 +214,117 @@ export default function App() {
         const rawPlan = snap.data()?.plan;
         const resolvedPlan: UserPlan =
           rawPlan === 'plus' || rawPlan === 'pro' || rawPlan === 'ultra' ? rawPlan : 'pro';
-        setSettings(prev => ({ ...prev, plan: resolvedPlan }));
+        setFounderPlan(resolvedPlan);
       } else {
-        setSettings(prev => ({ ...prev, plan: isFounderAccount ? 'ultra' : 'free' }));
+        setFounderPlan(isFounderAccount ? 'ultra' : 'free');
       }
     }, () => {
-      setSettings(prev => ({ ...prev, plan: isFounderAccount ? 'ultra' : 'free' }));
+      setFounderPlan(isFounderAccount ? 'ultra' : 'free');
     });
 
     return () => unsubPro();
   }, [user]);
+
+  const applyVerifiedSasPayProof = useCallback(
+    async (plan: 'plus' | 'pro' | 'ultra', proof: ActiveSubscriptionProof) => {
+      if (!user) return;
+      saveLocalSubscriptionProof(user.uid, proof);
+      setSaspayPlan(plan);
+      try {
+        await setDoc(
+          doc(db, 'users', user.uid),
+          sanitizeForFirestore({
+            activeSubscriptionProof: proof,
+          }),
+          { merge: true }
+        );
+      } catch (err) {
+        console.warn('Could not persist subscription proof to user doc:', err);
+      }
+    },
+    [user]
+  );
+
+  // Validate stored SasPay proof (cross-device Firestore or localStorage) and handle SasPay checkout return
+  useEffect(() => {
+    if (!user || !user.email) {
+      setSaspayPlan('free');
+      return;
+    }
+
+    let cancelled = false;
+    const runValidation = async () => {
+      // 1) Check if returning from SasPay checkout URL (?saspay_return=1)
+      const params = new URLSearchParams(window.location.search);
+      const isSasPayReturn = params.get('saspay_return') === '1';
+      const pending = getPendingSasPayCheckout();
+
+      if (isSasPayReturn && pending?.checkoutToken && pending.email === user.email?.toLowerCase().trim()) {
+        try {
+          const result = await verifySasPayCheckout(pending.checkoutToken);
+          if (!cancelled && result.verified && result.subscriptionProof) {
+            await applyVerifiedSasPayProof(result.subscriptionProof.plan, result.subscriptionProof);
+            try {
+              await setDoc(
+                doc(db, 'subscription_requests', pending.requestId),
+                { saspayStatus: 'paid', processedAt: Date.now() },
+                { merge: true }
+              );
+            } catch {
+              // ignore
+            }
+            clearPendingSasPayCheckout();
+            const activatedName = getPlanById(result.subscriptionProof.plan).name;
+            setPaymentBanner(
+              settings.language === 'en'
+                ? `SasPay payment confirmed! ${activatedName} is now active on ${user.email}.`
+                : `Paiement SasPay confirmé ! Votre ${activatedName} est maintenant actif sur ${user.email}.`
+            );
+          } else if (!cancelled && isSasPayReturn) {
+            setRequestedUpgradePlan(pending.plan);
+          }
+        } catch {
+          if (!cancelled && isSasPayReturn) {
+            setRequestedUpgradePlan(pending.plan);
+          }
+        } finally {
+          if (typeof window !== 'undefined' && window.history?.replaceState) {
+            const cleanUrl = window.location.pathname;
+            window.history.replaceState({}, document.title, cleanUrl);
+          }
+        }
+      }
+
+      // 2) Validate persisted proof from Firestore user profile or localStorage
+      let storedProof = getLocalSubscriptionProof(user.uid);
+      if (!storedProof) {
+        try {
+          const userSnap = await getDoc(doc(db, 'users', user.uid));
+          const remoteProof = userSnap.data()?.activeSubscriptionProof as ActiveSubscriptionProof | undefined;
+          if (remoteProof?.token) {
+            storedProof = remoteProof;
+          }
+        } catch {
+          // ignore
+        }
+      }
+
+      if (storedProof?.token) {
+        const validation = await validateStoredSubscriptionProof(storedProof.token);
+        if (!cancelled && validation.valid && validation.plan) {
+          saveLocalSubscriptionProof(user.uid, storedProof);
+          setSaspayPlan(validation.plan);
+        } else if (!cancelled) {
+          setSaspayPlan('free');
+        }
+      }
+    };
+
+    void runValidation();
+    return () => {
+      cancelled = true;
+    };
+  }, [user, applyVerifiedSasPayProof, settings.language]);
 
   // Firestore sync
   useEffect(() => {
@@ -416,6 +544,38 @@ export default function App() {
         /^(dessine|peins|illustre)(-moi|-nous)?\s+/i.test(normalizedPrompt) ||
         /^(une?\s+)?(image|photo|dessin|illustration|portrait|logo|affiche|wallpaper|fond d'[eé]cran)\s+(de|d'|du|des|d'un|d'une|pour|sur|avec|about|of)/i.test(normalizedPrompt)
       );
+
+    // Enforce daily quota limits for Free / Plus tiers before triggering generation
+    if (isDirectImageRequest) {
+      const imgQuota = checkQuotaExceeded(effectivePlan, 'image', user?.uid);
+      if (!imgQuota.allowed) {
+        const upgradeTarget: UserPlan = effectivePlan === 'free' ? 'plus' : 'pro';
+        setError(
+          settings.language === 'en'
+            ? `Daily image limit reached (${imgQuota.used}/${imgQuota.limit}). Upgrade to ${getPlanById(upgradeTarget).name} for more HD images.`
+            : `Limite quotidienne d'images atteinte (${imgQuota.used}/${imgQuota.limit}). Passez au ${getPlanById(upgradeTarget).name} pour continuer sans blocage.`
+        );
+        setRequestedUpgradePlan(upgradeTarget);
+        return;
+      }
+    } else if (!isDirectVideoRequest) {
+      const msgQuota = checkQuotaExceeded(effectivePlan, 'message', user?.uid);
+      if (!msgQuota.allowed) {
+        setError(
+          settings.language === 'en'
+            ? `Daily free message limit reached (${msgQuota.used}/${msgQuota.limit}). Upgrade to Plan Plus for unlimited messages.`
+            : `Limite quotidienne gratuite atteinte (${msgQuota.used}/${msgQuota.limit} messages). Passez au Plan Plus pour discuter en illimité.`
+        );
+        setRequestedUpgradePlan('plus');
+        return;
+      }
+    }
+
+    const updatedUsage = incrementDailyUsage(
+      isDirectImageRequest ? 'image' : 'message',
+      user?.uid
+    );
+    setDailyUsage(updatedUsage);
 
     const assistantMessageId = generateId();
     const assistantMessage: Message = {
@@ -976,6 +1136,10 @@ export default function App() {
           userDisplayName={user?.displayName}
           userUid={user?.uid}
           isLoggedIn={!!user}
+          dailyUsage={dailyUsage}
+          paymentBanner={paymentBanner}
+          onDismissPaymentBanner={() => setPaymentBanner(null)}
+          onPlanActivated={applyVerifiedSasPayProof}
           settingsCategory={settingsCategory}
           onSettingsCategoryChange={setSettingsCategory}
           onSendMessage={handleSendMessage}
@@ -992,7 +1156,21 @@ export default function App() {
           onContinueGeneration={handleContinueGeneration}
           onEditMessage={handleEditMessage}
           onRetry={handleRetryMessage}
-          onOpenLiveVoice={() => setShowLiveVoice(true)}
+          onOpenLiveVoice={() => {
+            const currentPlan: UserPlan = settings.plan || 'free';
+            const voiceQuota = checkQuotaExceeded(currentPlan, 'voice', user?.uid);
+            if (!voiceQuota.allowed) {
+              setError(
+                settings.language === 'en'
+                  ? 'Daily free voice limit reached (1 session/day). Upgrade to Plan Plus for unlimited Tchoumi Voice.'
+                  : 'Limite quotidienne vocale gratuite atteinte (1 session/jour). Passez au Plan Plus pour Tchoumi Voice illimité.'
+              );
+              setRequestedUpgradePlan('plus');
+              return;
+            }
+            setDailyUsage(incrementDailyUsage('voice', user?.uid));
+            setShowLiveVoice(true);
+          }}
           requestedUpgradePlan={requestedUpgradePlan}
           onClearRequestedUpgradePlan={() => setRequestedUpgradePlan(null)}
           wasInterrupted={wasInterrupted}

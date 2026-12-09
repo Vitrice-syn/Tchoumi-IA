@@ -11,11 +11,12 @@ import {
   Layers, Eye, EyeOff, RefreshCw, FileSpreadsheet, Mail, MessageSquare,
   Crown, Zap, ShieldCheck, Star, CreditCard
 } from 'lucide-react';
-import { Message, AppSettings, ModelProvider, Attachment, ConnectedApp, UserPlan, SubscriptionRequest } from '../types';
+import { Message, AppSettings, ModelProvider, Attachment, ConnectedApp, UserPlan, SubscriptionRequest, ActiveSubscriptionProof } from '../types';
 import { MessageItem } from './MessageItem';
 import { AI_NAME, AI_AVATAR_URL } from '../constants';
 import { translations } from '../lib/translations';
-import { TCHOUMI_MODELS, TCHOUMI_PLANS, getModelById, getPlanById, hasPlanAccess } from '../lib/models';
+import { TCHOUMI_MODELS, TCHOUMI_PLANS, PLAN_LIMITS, getModelById, getPlanById, hasPlanAccess } from '../lib/models';
+import { DailyUsage } from '../lib/payments';
 import { cn } from '../lib/utils';
 import { motion, AnimatePresence } from 'motion/react';
 import { db, sanitizeForFirestore } from '../firebase';
@@ -31,6 +32,10 @@ interface ChatAreaProps {
   userDisplayName?: string | null;
   userUid?: string | null;
   isLoggedIn?: boolean;
+  dailyUsage?: DailyUsage;
+  paymentBanner?: string | null;
+  onDismissPaymentBanner?: () => void;
+  onPlanActivated?: (plan: 'plus' | 'pro' | 'ultra', proof: ActiveSubscriptionProof) => void;
   settingsCategory?: string;
   onSettingsCategoryChange?: (category: string) => void;
   onSendMessage: (content: string, attachments?: Attachment[]) => void;
@@ -61,6 +66,10 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
   userDisplayName,
   userUid,
   isLoggedIn,
+  dailyUsage,
+  paymentBanner,
+  onDismissPaymentBanner,
+  onPlanActivated,
   settingsCategory: settingsCategoryProp,
   onSettingsCategoryChange,
   onSendMessage,
@@ -1934,43 +1943,81 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                   </AnimatePresence>
 
                   {/* Profil Utilisateur */}
-                  <div className="flex items-center justify-between gap-4 p-6 bg-[#0c0d12] rounded-2xl border border-white/10">
-                    <div className="flex items-center gap-4 min-w-0">
-                      <div className="w-16 h-16 rounded-2xl bg-indigo-600 flex items-center justify-center text-white text-2xl font-bold overflow-hidden shadow-xl ring-2 ring-white/10 shrink-0">
-                        {userPhotoURL ? <img src={userPhotoURL} alt="User" className="w-full h-full object-cover" referrerPolicy="no-referrer" /> : <UserIcon size={30} />}
-                      </div>
-                      <div className="space-y-1 min-w-0">
-                        <div className="flex items-center gap-2 flex-wrap">
-                          <h3 className="text-lg font-bold text-white truncate">{isLoggedIn ? (userEmail || tSettings.account.connectedAs) : tSettings.account.guestUser}</h3>
-                          <span className={cn(
-                            "px-2.5 py-0.5 rounded-full text-xs font-bold uppercase tracking-wider flex items-center gap-1",
-                            effectivePlan === 'ultra'
-                              ? "bg-violet-500/20 text-violet-300 border border-violet-400/40"
-                              : effectivePlan === 'pro'
-                                ? "bg-amber-400/20 text-amber-300 border border-amber-400/40 shadow-sm"
-                                : effectivePlan === 'plus'
-                                  ? "bg-sky-500/20 text-sky-300 border border-sky-400/40"
-                                  : "bg-white/10 text-gray-300 border border-white/10"
-                          )}>
-                            {effectivePlan !== 'free' && <Crown size={12} />}
-                            <span>{getPlanById(effectivePlan).name}</span>
-                          </span>
+                  <div className="p-6 bg-[#0c0d12] rounded-2xl border border-white/10 space-y-4">
+                    <div className="flex items-center justify-between gap-4">
+                      <div className="flex items-center gap-4 min-w-0">
+                        <div className="w-16 h-16 rounded-2xl bg-indigo-600 flex items-center justify-center text-white text-2xl font-bold overflow-hidden shadow-xl ring-2 ring-white/10 shrink-0">
+                          {userPhotoURL ? <img src={userPhotoURL} alt="User" className="w-full h-full object-cover" referrerPolicy="no-referrer" /> : <UserIcon size={30} />}
                         </div>
-                        <p className="text-gray-400 text-xs truncate">
-                          {isLoggedIn ? (userEmail ? `ID: ${userEmail}` : tSettings.account.userSection) : tSettings.account.loginToSync}
-                        </p>
+                        <div className="space-y-1 min-w-0">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <h3 className="text-lg font-bold text-white truncate">{isLoggedIn ? (userEmail || tSettings.account.connectedAs) : tSettings.account.guestUser}</h3>
+                            <span className={cn(
+                              "px-2.5 py-0.5 rounded-full text-xs font-bold uppercase tracking-wider flex items-center gap-1",
+                              effectivePlan === 'ultra'
+                                ? "bg-violet-500/20 text-violet-300 border border-violet-400/40"
+                                : effectivePlan === 'pro'
+                                  ? "bg-amber-400/20 text-amber-300 border border-amber-400/40 shadow-sm"
+                                  : effectivePlan === 'plus'
+                                    ? "bg-sky-500/20 text-sky-300 border border-sky-400/40"
+                                    : "bg-white/10 text-gray-300 border border-white/10"
+                            )}>
+                              {effectivePlan !== 'free' && <Crown size={12} />}
+                              <span>{getPlanById(effectivePlan).name}</span>
+                            </span>
+                          </div>
+                          <p className="text-gray-400 text-xs truncate">
+                            {isLoggedIn ? (userEmail ? `Gmail vérifié : ${userEmail}` : tSettings.account.userSection) : tSettings.account.loginToSync}
+                          </p>
+                        </div>
                       </div>
+
+                      {!isLoggedIn && onLogin && (
+                        <button
+                          onClick={onLogin}
+                          className="px-4 py-2 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl text-xs font-bold transition-all shadow-md shadow-indigo-600/20 shrink-0 flex items-center gap-2"
+                        >
+                          <LogIn size={14} />
+                          {translations[settings.language].sidebar.signIn}
+                        </button>
+                      )}
                     </div>
 
-                    {!isLoggedIn && onLogin && (
-                      <button
-                        onClick={onLogin}
-                        className="px-4 py-2 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl text-xs font-bold transition-all shadow-md shadow-indigo-600/20 shrink-0 flex items-center gap-2"
-                      >
-                        <LogIn size={14} />
-                        {translations[settings.language].sidebar.signIn}
-                      </button>
-                    )}
+                    {/* Quotas & Privilèges du jour */}
+                    {(() => {
+                      const planLimits = PLAN_LIMITS[effectivePlan];
+                      const msgUsed = dailyUsage?.messagesCount ?? 0;
+                      const imgUsed = dailyUsage?.imagesCount ?? 0;
+                      const voiceUsed = dailyUsage?.voiceCount ?? 0;
+                      return (
+                        <div className="grid grid-cols-3 gap-2.5 pt-3 border-t border-white/10 text-xs">
+                          <div className="p-2.5 rounded-xl bg-white/[0.03] border border-white/[0.06]">
+                            <div className="text-[11px] text-gray-400">{settings.language === 'en' ? 'Messages / day' : 'Messages / jour'}</div>
+                            <div className="text-sm font-bold text-white mt-0.5">
+                              {planLimits.dailyMessages === null
+                                ? (settings.language === 'en' ? 'Unlimited' : 'Illimité')
+                                : `${msgUsed} / ${planLimits.dailyMessages}`}
+                            </div>
+                          </div>
+                          <div className="p-2.5 rounded-xl bg-white/[0.03] border border-white/[0.06]">
+                            <div className="text-[11px] text-gray-400">{settings.language === 'en' ? 'Images / day' : 'Images / jour'}</div>
+                            <div className="text-sm font-bold text-white mt-0.5">
+                              {planLimits.dailyImages === null
+                                ? (settings.language === 'en' ? 'Unlimited' : 'Illimité')
+                                : `${imgUsed} / ${planLimits.dailyImages}`}
+                            </div>
+                          </div>
+                          <div className="p-2.5 rounded-xl bg-white/[0.03] border border-white/[0.06]">
+                            <div className="text-[11px] text-gray-400">{settings.language === 'en' ? 'Voice / day' : 'Vocal / jour'}</div>
+                            <div className="text-sm font-bold text-white mt-0.5">
+                              {planLimits.dailyVoiceSessions === null
+                                ? (settings.language === 'en' ? 'Unlimited' : 'Illimité')
+                                : `${voiceUsed} / ${planLimits.dailyVoiceSessions}`}
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })()}
                   </div>
 
                   {/* Gestion de l'Abonnement et Formules (Free, Plus, Pro, Ultra) */}
@@ -2174,6 +2221,33 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
         </div>
       ) : (
         <>
+          {/* Bannière de confirmation ou statut SasPay */}
+          <AnimatePresence>
+            {paymentBanner && (
+              <motion.div
+                initial={{ opacity: 0, y: -8 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -8 }}
+                className="mx-3 sm:mx-6 mt-2.5 px-4 py-2.5 rounded-2xl bg-gradient-to-r from-emerald-500/15 to-indigo-500/15 border border-emerald-500/35 text-emerald-200 text-xs sm:text-sm flex items-center justify-between gap-3 shadow-lg"
+              >
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <CheckCircle2 size={16} className="text-emerald-400 shrink-0" />
+                  <span className="truncate font-medium">{paymentBanner}</span>
+                </div>
+                {onDismissPaymentBanner && (
+                  <button
+                    type="button"
+                    onClick={onDismissPaymentBanner}
+                    className="p-1 rounded-lg hover:bg-white/10 text-emerald-300/80 hover:text-white transition-colors shrink-0 cursor-pointer"
+                    aria-label="Fermer"
+                  >
+                    <X size={14} />
+                  </button>
+                )}
+              </motion.div>
+            )}
+          </AnimatePresence>
+
           {/* Messages */}
           <div className="flex-1 min-w-0 w-full overflow-y-auto overflow-x-hidden scrollbar-thin scrollbar-thumb-white/10 scrollbar-track-transparent">
         {messages.length === 0 ? (
@@ -2499,9 +2573,34 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
               </div>
             </div>
           </form>
-          <p className="text-[10px] sm:text-[11px] text-gray-500 text-center mt-1.5 sm:mt-2 font-normal">
-            {AI_NAME} · {t.disclaimer}
-          </p>
+          <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1 mt-1.5 sm:mt-2 text-[10px] sm:text-[11px] text-gray-500">
+            <span>{AI_NAME} · {t.disclaimer}</span>
+            {(effectivePlan === 'free' || effectivePlan === 'plus') && (
+              <div className="flex items-center gap-2">
+                <span className="text-gray-400">
+                  {effectivePlan === 'free'
+                    ? (settings.language === 'en'
+                        ? `Free: ${dailyUsage?.messagesCount ?? 0}/15 msgs · ${dailyUsage?.imagesCount ?? 0}/2 images`
+                        : `Gratuit : ${dailyUsage?.messagesCount ?? 0}/15 msg · ${dailyUsage?.imagesCount ?? 0}/2 images`)
+                    : (settings.language === 'en'
+                        ? `Plus: ${dailyUsage?.imagesCount ?? 0}/15 images/day`
+                        : `Plus : ${dailyUsage?.imagesCount ?? 0}/15 images/j`)}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => openUpgradeModalForPlan(effectivePlan === 'free' ? 'plus' : 'pro')}
+                  className="inline-flex items-center gap-1 text-amber-300 hover:text-amber-200 font-semibold transition-colors cursor-pointer"
+                >
+                  <Crown size={11} />
+                  <span>
+                    {effectivePlan === 'free'
+                      ? (settings.language === 'en' ? 'Unlock Unlimited' : 'Débloquer')
+                      : (settings.language === 'en' ? 'Go Pro' : 'Passer Pro')}
+                  </span>
+                </button>
+              </div>
+            )}
+          </div>
         </div>
       </div>
       </>
@@ -2512,9 +2611,19 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
         isOpen={showProUpgradeModal}
         initialPlan={upgradeTargetPlan}
         language={settings.language}
+        isLoggedIn={!!isLoggedIn}
         userEmail={userEmail}
         userDisplayName={userDisplayName}
         userUid={userUid}
+        onLogin={onLogin}
+        onActivated={(activatedPlan, proof) => {
+          onPlanActivated?.(activatedPlan, proof);
+          setUpgradeNotification(
+            settings.language === 'en'
+              ? `${getPlanById(activatedPlan).name} activated on ${proof.email}!`
+              : `${getPlanById(activatedPlan).name} activé automatiquement sur ${proof.email} !`
+          );
+        }}
         onClose={() => setShowProUpgradeModal(false)}
       />
 

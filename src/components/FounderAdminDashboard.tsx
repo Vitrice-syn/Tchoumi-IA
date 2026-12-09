@@ -142,6 +142,8 @@ export const FounderAdminDashboard: React.FC<FounderAdminDashboardProps> = ({
 
   const paymentLabel = (method?: string) => {
     switch (method) {
+      case 'saspay':
+        return 'SasPay (En ligne)';
       case 'orange_money':
         return 'Orange Money';
       case 'mtn_momo':
@@ -435,6 +437,11 @@ export const FounderAdminDashboard: React.FC<FounderAdminDashboardProps> = ({
                                 <span className="text-neutral-400">
                                   {paymentLabel(req.paymentMethod)}
                                 </span>
+                                {req.saspayStatus === 'paid' && (
+                                  <span className="text-emerald-400 font-medium">
+                                    · {isFr ? 'Payé via SasPay' : 'Paid via SasPay'}
+                                  </span>
+                                )}
                               </div>
 
                               {req.notes && (

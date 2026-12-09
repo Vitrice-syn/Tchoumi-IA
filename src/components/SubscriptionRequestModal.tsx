@@ -7,20 +7,37 @@ import {
   Loader2,
   AlertCircle,
   MessageSquare,
+  ExternalLink,
+  Lock,
+  ShieldCheck,
+  RefreshCw,
 } from 'lucide-react';
 import { doc, setDoc } from 'firebase/firestore';
 import { db, sanitizeForFirestore } from '../firebase';
-import { Language, PaymentMethod, UserPlan } from '../types';
+import { ActiveSubscriptionProof, Language, PaymentMethod, UserPlan } from '../types';
 import { TCHOUMI_PLANS, getPlanById } from '../lib/models';
+import {
+  SasPayConfig,
+  PendingSasPayCheckout,
+  clearPendingSasPayCheckout,
+  createSasPayCheckout,
+  fetchSasPayConfig,
+  getPendingSasPayCheckout,
+  savePendingSasPayCheckout,
+  verifySasPayCheckout,
+} from '../lib/payments';
 import { cn } from '../lib/utils';
 
 interface SubscriptionRequestModalProps {
   isOpen: boolean;
   initialPlan: UserPlan;
   language: Language;
+  isLoggedIn: boolean;
   userEmail?: string | null;
   userDisplayName?: string | null;
   userUid?: string | null;
+  onLogin?: () => void;
+  onActivated?: (plan: 'plus' | 'pro' | 'ultra', proof: ActiveSubscriptionProof) => void;
   onClose: () => void;
 }
 
@@ -32,9 +49,12 @@ export const SubscriptionRequestModal: React.FC<SubscriptionRequestModalProps> =
   isOpen,
   initialPlan,
   language,
+  isLoggedIn,
   userEmail,
   userDisplayName,
   userUid,
+  onLogin,
+  onActivated,
   onClose,
 }) => {
   const isFr = language === 'fr';
@@ -46,21 +66,38 @@ export const SubscriptionRequestModal: React.FC<SubscriptionRequestModalProps> =
 
   const [selectedPlan, setSelectedPlan] = useState<'plus' | 'pro' | 'ultra'>(normalizedInitial);
   const [fullName, setFullName] = useState(userDisplayName || '');
-  const [email, setEmail] = useState(userEmail || '');
   const [phone, setPhone] = useState('');
-  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('orange_money');
+  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('saspay');
   const [notes, setNotes] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [isVerifyingSasPay, setIsVerifyingSasPay] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [submittedRequestId, setSubmittedRequestId] = useState<string | null>(null);
+  const [sasPayConfig, setSasPayConfig] = useState<SasPayConfig>({
+    enabled: false,
+    mode: 'live',
+    currency: 'XAF',
+  });
+  const [checkoutUrl, setCheckoutUrl] = useState<string | null>(null);
+  const [pendingCheckout, setPendingCheckout] = useState<PendingSasPayCheckout | null>(null);
+  const [verifiedSuccessPlan, setVerifiedSuccessPlan] = useState<'plus' | 'pro' | 'ultra' | null>(
+    null
+  );
+
+  const verifiedEmail = (userEmail || '').toLowerCase().trim();
 
   useEffect(() => {
     if (isOpen) {
       setSelectedPlan(normalizedInitial);
       setFullName((prev) => prev || userDisplayName || '');
-      setEmail((prev) => prev || userEmail || '');
       setFormError(null);
       setSubmittedRequestId(null);
+      setCheckoutUrl(null);
+      setVerifiedSuccessPlan(null);
+      setPendingCheckout(getPendingSasPayCheckout());
+      void fetchSasPayConfig().then((cfg) => {
+        setSasPayConfig(cfg);
+      });
     }
   }, [isOpen, normalizedInitial, userDisplayName, userEmail]);
 
@@ -78,40 +115,89 @@ export const SubscriptionRequestModal: React.FC<SubscriptionRequestModalProps> =
   const activePlanDef = getPlanById(selectedPlan);
   const priceLabel = activePlanDef.priceLabel[language];
 
-  const paymentOptions: { id: PaymentMethod; label: string }[] = isFr
+  const paymentOptions: { id: PaymentMethod; label: string; hint?: string }[] = isFr
     ? [
-        { id: 'orange_money', label: 'Orange Money' },
-        { id: 'mtn_momo', label: 'MTN MoMo' },
-        { id: 'card', label: 'Carte / Virement' },
+        {
+          id: 'saspay',
+          label: 'SasPay (Paiement instantané)',
+          hint: 'Mobile Money (OM/MTN/Wave) & Carte · Activation automatique',
+        },
+        { id: 'orange_money', label: 'Orange Money (Manuel)' },
+        { id: 'mtn_momo', label: 'MTN MoMo (Manuel)' },
         { id: 'whatsapp', label: 'WhatsApp Direct' },
       ]
     : [
-        { id: 'orange_money', label: 'Orange Money' },
-        { id: 'mtn_momo', label: 'MTN MoMo' },
-        { id: 'card', label: 'Card / Transfer' },
+        {
+          id: 'saspay',
+          label: 'SasPay (Instant Checkout)',
+          hint: 'Mobile Money & Card · Automatic activation',
+        },
+        { id: 'orange_money', label: 'Orange Money (Manual)' },
+        { id: 'mtn_momo', label: 'MTN MoMo (Manual)' },
         { id: 'whatsapp', label: 'Direct WhatsApp' },
       ];
+
+  const handleVerifyPendingSasPay = async (targetCheckout?: PendingSasPayCheckout | null) => {
+    const pending = targetCheckout || pendingCheckout || getPendingSasPayCheckout();
+    if (!pending?.checkoutToken) return;
+    setFormError(null);
+    setIsVerifyingSasPay(true);
+    try {
+      const result = await verifySasPayCheckout(pending.checkoutToken);
+      if (result.verified && result.subscriptionProof) {
+        try {
+          await setDoc(
+            doc(db, 'subscription_requests', pending.requestId),
+            { saspayStatus: 'paid', processedAt: Date.now() },
+            { merge: true }
+          );
+        } catch {
+          // ignore if request wasn't stored
+        }
+        clearPendingSasPayCheckout();
+        setPendingCheckout(null);
+        setCheckoutUrl(null);
+        setVerifiedSuccessPlan(result.subscriptionProof.plan);
+        onActivated?.(result.subscriptionProof.plan, result.subscriptionProof);
+      } else {
+        setFormError(
+          isFr
+            ? `Paiement SasPay en attente (statut actuel : ${result.status || 'PENDING'}). Finalisez le règlement sur la page SasPay puis cliquez de nouveau sur Vérifier.`
+            : `SasPay payment still pending (status: ${result.status || 'PENDING'}). Complete payment on SasPay and click Verify again.`
+        );
+      }
+    } catch (err: any) {
+      setFormError(
+        err?.message ||
+          (isFr
+            ? 'Impossible de vérifier le paiement SasPay pour le moment.'
+            : 'Unable to verify SasPay payment right now.')
+      );
+    } finally {
+      setIsVerifyingSasPay(false);
+    }
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setFormError(null);
 
+    if (!isLoggedIn || !verifiedEmail || !userUid) {
+      setFormError(
+        isFr
+          ? 'Vous devez être connecté avec votre compte Google Gmail avant de souscrire.'
+          : 'You must sign in with your Google Gmail account before subscribing.'
+      );
+      return;
+    }
+
     const trimmedName = fullName.trim();
-    const trimmedEmail = email.trim().toLowerCase();
     const trimmedPhone = phone.trim();
     const trimmedNotes = notes.trim();
 
     if (trimmedName.length < 2) {
       setFormError(
         isFr ? 'Veuillez saisir votre nom complet.' : 'Please enter your full name.'
-      );
-      return;
-    }
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) {
-      setFormError(
-        isFr
-          ? "Veuillez saisir une adresse e-mail valide pour le compte à activer."
-          : 'Please enter a valid email address for the account to activate.'
       );
       return;
     }
@@ -126,25 +212,83 @@ export const SubscriptionRequestModal: React.FC<SubscriptionRequestModalProps> =
 
     setIsSubmitting(true);
     try {
+      if (paymentMethod === 'saspay') {
+        const session = await createSasPayCheckout({
+          plan: selectedPlan,
+          fullName: trimmedName,
+          phone: trimmedPhone,
+        });
+
+        const pendingObj: PendingSasPayCheckout = {
+          checkoutToken: session.checkoutToken,
+          sessionId: session.sessionId,
+          requestId: session.requestId,
+          plan: selectedPlan,
+          email: verifiedEmail,
+          fullName: trimmedName,
+          phone: trimmedPhone,
+          amountFcfa: session.amountFcfa,
+          createdAt: Date.now(),
+        };
+        savePendingSasPayCheckout(pendingObj);
+        setPendingCheckout(pendingObj);
+        setCheckoutUrl(session.checkoutUrl);
+
+        try {
+          const payload = sanitizeForFirestore({
+            id: session.requestId,
+            fullName: trimmedName.slice(0, 120),
+            email: verifiedEmail.slice(0, 160),
+            phone: trimmedPhone.slice(0, 40),
+            paymentMethod: 'saspay' as const,
+            plan: selectedPlan,
+            priceLabel,
+            amountFcfa: session.amountFcfa,
+            saspaySessionId: session.sessionId.slice(0, 120),
+            saspayStatus: 'pending' as const,
+            ...(trimmedNotes ? { notes: trimmedNotes.slice(0, 500) } : {}),
+            status: 'pending' as const,
+            uid: userUid,
+            createdAt: Date.now(),
+          });
+          await setDoc(doc(db, 'subscription_requests', session.requestId), payload);
+        } catch (fsErr) {
+          console.warn('Could not log SasPay request to Firestore:', fsErr);
+        }
+
+        try {
+          if (window.top && window.top !== window.self) {
+            window.top.location.assign(session.checkoutUrl);
+          } else {
+            window.location.assign(session.checkoutUrl);
+          }
+        } catch {
+          // If sandbox blocks top-level navigation, user gets the direct link button below
+        }
+        return;
+      }
+
+      // Manual Mobile Money / WhatsApp request fallback
       const requestId = `req_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
       const payload = sanitizeForFirestore({
         id: requestId,
         fullName: trimmedName.slice(0, 120),
-        email: trimmedEmail.slice(0, 160),
+        email: verifiedEmail.slice(0, 160),
         phone: trimmedPhone.slice(0, 40),
         paymentMethod,
         plan: selectedPlan,
         priceLabel,
+        amountFcfa: activePlanDef.priceFcfa,
         ...(trimmedNotes ? { notes: trimmedNotes.slice(0, 500) } : {}),
         status: 'pending' as const,
-        ...(userUid ? { uid: userUid } : {}),
+        uid: userUid,
         createdAt: Date.now(),
       });
 
       await setDoc(doc(db, 'subscription_requests', requestId), payload);
       setSubmittedRequestId(requestId);
     } catch (err: any) {
-      console.error('Failed to submit subscription request:', err);
+      console.error('Failed to process subscription:', err);
       const msg = String(err?.message || err || '');
       if (msg.toLowerCase().includes('permission')) {
         setFormError(
@@ -154,9 +298,10 @@ export const SubscriptionRequestModal: React.FC<SubscriptionRequestModalProps> =
         );
       } else {
         setFormError(
-          isFr
-            ? "Une erreur est survenue lors de l'envoi. Veuillez réessayer."
-            : 'An error occurred while submitting. Please try again.'
+          msg ||
+            (isFr
+              ? "Une erreur est survenue lors de l'envoi. Veuillez réessayer."
+              : 'An error occurred while submitting. Please try again.')
         );
       }
     } finally {
@@ -168,8 +313,8 @@ export const SubscriptionRequestModal: React.FC<SubscriptionRequestModalProps> =
     paymentOptions.find((p) => p.id === paymentMethod)?.label || paymentMethod;
 
   const whatsappSummary = isFr
-    ? `Bonjour M. Tchoumi Chilic Vitrice,\n\nJe viens de soumettre une demande d'abonnement sur Tchoumi IA :\n- Nom : ${fullName.trim() || 'Client'}\n- E-mail du compte à activer : ${email.trim() || 'Non précisé'}\n- Téléphone : ${phone.trim() || 'Non précisé'}\n- Formule : ${activePlanDef.name} (${priceLabel})\n- Paiement souhaité : ${selectedPaymentLabel}${notes.trim() ? `\n- Note / Réf : ${notes.trim()}` : ''}${submittedRequestId ? `\n- Référence : ${submittedRequestId}` : ''}\n\nMerci d'activer mon abonnement.`
-    : `Hello Mr. Tchoumi Chilic Vitrice,\n\nI just submitted a Tchoumi AI subscription request:\n- Name: ${fullName.trim() || 'Client'}\n- Account email to activate: ${email.trim() || 'Not specified'}\n- Phone: ${phone.trim() || 'Not specified'}\n- Plan: ${activePlanDef.name} (${priceLabel})\n- Preferred payment: ${selectedPaymentLabel}${notes.trim() ? `\n- Note / Ref: ${notes.trim()}` : ''}${submittedRequestId ? `\n- Reference: ${submittedRequestId}` : ''}\n\nPlease activate my subscription.`;
+    ? `Bonjour M. Tchoumi Chilic Vitrice,\n\nJe viens de soumettre une demande d'abonnement sur Tchoumi IA :\n- Nom : ${fullName.trim() || 'Client'}\n- Compte Google à activer : ${verifiedEmail || 'Non connecté'}\n- Téléphone : ${phone.trim() || 'Non précisé'}\n- Formule : ${activePlanDef.name} (${priceLabel})\n- Paiement souhaité : ${selectedPaymentLabel}${notes.trim() ? `\n- Note / Réf : ${notes.trim()}` : ''}${submittedRequestId ? `\n- Référence : ${submittedRequestId}` : ''}\n\nMerci d'activer mon abonnement.`
+    : `Hello Mr. Tchoumi Chilic Vitrice,\n\nI just submitted a Tchoumi AI subscription request:\n- Name: ${fullName.trim() || 'Client'}\n- Google account email to activate: ${verifiedEmail || 'Not signed in'}\n- Phone: ${phone.trim() || 'Not specified'}\n- Plan: ${activePlanDef.name} (${priceLabel})\n- Preferred payment: ${selectedPaymentLabel}${notes.trim() ? `\n- Note / Ref: ${notes.trim()}` : ''}${submittedRequestId ? `\n- Reference: ${submittedRequestId}` : ''}\n\nPlease activate my subscription.`;
 
   return (
     <AnimatePresence>
@@ -192,7 +337,7 @@ export const SubscriptionRequestModal: React.FC<SubscriptionRequestModalProps> =
                   /
                 </span>
                 <span className="text-neutral-400 truncate">
-                  {isFr ? 'Souscription' : 'Subscription'}
+                  {isFr ? 'Paiement & Abonnement' : 'Payment & Subscription'}
                 </span>
               </div>
 
@@ -213,23 +358,160 @@ export const SubscriptionRequestModal: React.FC<SubscriptionRequestModalProps> =
             <div className="border-b border-white/10 pb-6 mb-8">
               <p className="text-xs text-neutral-400 mb-2">
                 {isFr
-                  ? 'Facturation mensuelle · Activation manuelle par l’administrateur'
-                  : 'Monthly billing · Activated directly by the administrator'}
+                  ? 'Facturation mensuelle · Activation liée à votre compte Google Gmail'
+                  : 'Monthly billing · Activated directly on your Google Gmail account'}
               </p>
               <h1 className="text-2xl sm:text-3xl font-semibold tracking-tight text-white">
-                {isFr ? 'Demande d’abonnement' : 'Subscription Request'} — {activePlanDef.name}
+                {isFr ? 'Souscrire au' : 'Subscribe to'} {activePlanDef.name}
               </h1>
               <p className="text-sm text-neutral-400 mt-2 max-w-2xl leading-relaxed">
                 {isFr
-                  ? 'Renseignez vos informations et l’adresse e-mail Google exacte associée au compte sur lequel vous souhaitez activer votre formule.'
-                  : 'Enter your contact details and the exact Google email address associated with the account you want to activate.'}
+                  ? 'Payez en ligne via SasPay (Mobile Money & Carte bancaire) pour activer votre formule instantanément sur votre adresse Gmail.'
+                  : 'Pay securely online via SasPay (Mobile Money & Card) to activate your plan automatically on your Gmail account.'}
               </p>
             </div>
 
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-10 items-start">
-              {/* Left Column: Form or Confirmation */}
+              {/* Left Column: Auth Gate, Payment Checkout, or Confirmation */}
               <div className="lg:col-span-7">
-                {submittedRequestId ? (
+                {!isLoggedIn || !verifiedEmail ? (
+                  <div className="border border-white/15 bg-[#0f1117] p-6 sm:p-8 space-y-6 rounded-none">
+                    <div className="flex items-start gap-3.5">
+                      <div className="w-10 h-10 border border-white/15 bg-white/[0.04] flex items-center justify-center shrink-0 rounded-none">
+                        <Lock size={18} className="text-white" />
+                      </div>
+                      <div className="space-y-1.5">
+                        <h2 className="text-lg font-semibold text-white">
+                          {isFr
+                            ? 'Connexion Google requise pour souscrire'
+                            : 'Google Sign-In required to subscribe'}
+                        </h2>
+                        <p className="text-sm text-neutral-400 leading-relaxed">
+                          {isFr
+                            ? "Pour garantir que votre abonnement soit automatiquement activé sur le bon compte après paiement, vous devez d'abord vous connecter avec votre adresse Gmail."
+                            : 'To ensure your subscription activates automatically on the right account after payment, please sign in with your Gmail address first.'}
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="border-t border-white/10 pt-5 flex flex-col sm:flex-row gap-3">
+                      <button
+                        type="button"
+                        onClick={() => onLogin?.()}
+                        className="flex-1 py-3 px-5 bg-white hover:bg-neutral-200 text-black font-semibold text-sm flex items-center justify-center gap-3 transition-colors cursor-pointer rounded-none"
+                      >
+                        <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24">
+                          <path
+                            fill="#4285F4"
+                            d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"
+                          />
+                          <path
+                            fill="#34A853"
+                            d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"
+                          />
+                          <path
+                            fill="#FBBC05"
+                            d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.06H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.94l2.85-2.22.81-.63z"
+                          />
+                          <path
+                            fill="#EA4335"
+                            d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.06l3.66 2.84c.87-2.6 3.3-4.52 6.16-4.52z"
+                          />
+                        </svg>
+                        <span>
+                          {isFr ? 'Se connecter avec Google (Gmail)' : 'Sign in with Google (Gmail)'}
+                        </span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={onClose}
+                        className="py-3 px-5 border border-white/15 bg-transparent hover:bg-white/[0.06] text-neutral-300 text-sm font-medium transition-colors cursor-pointer rounded-none"
+                      >
+                        {isFr ? 'Annuler' : 'Cancel'}
+                      </button>
+                    </div>
+                  </div>
+                ) : verifiedSuccessPlan ? (
+                  <div className="space-y-6">
+                    <div className="p-6 border border-emerald-500/40 bg-emerald-500/[0.08] space-y-3 rounded-none">
+                      <div className="flex items-center gap-3">
+                        <CheckCircle2 size={22} className="text-emerald-400 shrink-0" />
+                        <h2 className="text-lg font-semibold text-white">
+                          {isFr
+                            ? `Paiement confirmé · ${getPlanById(verifiedSuccessPlan).name} activé`
+                            : `Payment confirmed · ${getPlanById(verifiedSuccessPlan).name} active`}
+                        </h2>
+                      </div>
+                      <p className="text-sm text-neutral-300 leading-relaxed">
+                        {isFr
+                          ? `Votre abonnement a été vérifié auprès de SasPay et activé pour 31 jours sur le compte :`
+                          : `Your payment has been verified with SasPay and activated for 31 days on account:`}
+                      </p>
+                      <p className="font-mono text-sm text-emerald-300 font-medium">
+                        {verifiedEmail}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={onClose}
+                      className="py-3 px-6 bg-white hover:bg-neutral-200 text-black text-sm font-semibold transition-colors cursor-pointer rounded-none"
+                    >
+                      {isFr ? 'Commencer à utiliser mon forfait' : 'Start using my plan'}
+                    </button>
+                  </div>
+                ) : checkoutUrl ? (
+                  <div className="border border-white/15 bg-[#0f1117] p-6 sm:p-8 space-y-6 rounded-none">
+                    <div className="space-y-2">
+                      <p className="text-xs font-mono text-emerald-400">
+                        SASPAY CHECKOUT · {activePlanDef.priceFcfa.toLocaleString('fr-FR')} FCFA
+                      </p>
+                      <h2 className="text-lg font-semibold text-white">
+                        {isFr
+                          ? 'Finaliser votre paiement sur SasPay'
+                          : 'Complete your payment on SasPay'}
+                      </h2>
+                      <p className="text-sm text-neutral-400 leading-relaxed">
+                        {isFr
+                          ? `Votre session de paiement sécurisée est prête pour le compte ${verifiedEmail}. Cliquez ci-dessous pour régler par Mobile Money ou Carte bancaire, puis revenez vérifier l'activation.`
+                          : `Your secure checkout session is ready for ${verifiedEmail}. Click below to pay via Mobile Money or Card, then return to verify activation.`}
+                      </p>
+                    </div>
+
+                    <div className="flex flex-col sm:flex-row gap-3">
+                      <a
+                        href={checkoutUrl}
+                        target="_top"
+                        rel="noopener noreferrer"
+                        className="flex-1 py-3 px-5 bg-white hover:bg-neutral-200 text-black font-semibold text-sm flex items-center justify-center gap-2 transition-colors rounded-none"
+                      >
+                        <span>
+                          {isFr ? 'Ouvrir la page de paiement SasPay' : 'Open SasPay payment page'}
+                        </span>
+                        <ExternalLink size={15} />
+                      </a>
+                      <button
+                        type="button"
+                        disabled={isVerifyingSasPay}
+                        onClick={() => handleVerifyPendingSasPay()}
+                        className="py-3 px-5 border border-emerald-500/40 bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-300 text-sm font-medium flex items-center justify-center gap-2 transition-colors cursor-pointer rounded-none"
+                      >
+                        {isVerifyingSasPay ? (
+                          <Loader2 size={15} className="animate-spin" />
+                        ) : (
+                          <RefreshCw size={15} />
+                        )}
+                        <span>{isFr ? "J'ai payé, vérifier" : "I've paid, verify"}</span>
+                      </button>
+                    </div>
+
+                    {formError && (
+                      <div className="p-4 border border-red-500/40 bg-red-500/10 text-xs text-red-200 flex items-start gap-2.5 rounded-none">
+                        <AlertCircle size={16} className="shrink-0 mt-0.5 text-red-400" />
+                        <p className="leading-relaxed">{formError}</p>
+                      </div>
+                    )}
+                  </div>
+                ) : submittedRequestId ? (
                   <div className="space-y-6">
                     <div className="p-5 border border-emerald-500/40 bg-emerald-500/[0.08] flex items-start gap-3.5 rounded-none">
                       <CheckCircle2 size={20} className="text-emerald-400 shrink-0 mt-0.5" />
@@ -245,7 +527,7 @@ export const SubscriptionRequestModal: React.FC<SubscriptionRequestModalProps> =
                             : `Your request for ${activePlanDef.name} has been sent. Once verified, access will be activated on:`}
                         </p>
                         <p className="font-mono text-sm text-emerald-300 font-medium pt-0.5">
-                          {email.trim().toLowerCase()}
+                          {verifiedEmail}
                         </p>
                       </div>
                     </div>
@@ -263,8 +545,8 @@ export const SubscriptionRequestModal: React.FC<SubscriptionRequestModalProps> =
                         <span className="font-medium text-white">{fullName.trim()}</span>
                       </div>
                       <div className="px-4 py-3 flex items-center justify-between gap-4 text-sm">
-                        <span className="text-neutral-400">{isFr ? 'Compte e-mail' : 'Account email'}</span>
-                        <span className="font-mono text-neutral-200">{email.trim().toLowerCase()}</span>
+                        <span className="text-neutral-400">{isFr ? 'Compte Gmail' : 'Gmail account'}</span>
+                        <span className="font-mono text-neutral-200">{verifiedEmail}</span>
                       </div>
                       <div className="px-4 py-3 flex items-center justify-between gap-4 text-sm">
                         <span className="text-neutral-400">{isFr ? 'Téléphone' : 'Phone'}</span>
@@ -305,6 +587,36 @@ export const SubscriptionRequestModal: React.FC<SubscriptionRequestModalProps> =
                   </div>
                 ) : (
                   <form onSubmit={handleSubmit} className="space-y-6">
+                    {pendingCheckout && pendingCheckout.email === verifiedEmail && (
+                      <div className="p-4 border border-amber-500/40 bg-amber-500/[0.08] flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-none">
+                        <div className="space-y-0.5 text-xs">
+                          <p className="font-semibold text-amber-200">
+                            {isFr
+                              ? `Paiement SasPay en attente (${getPlanById(pendingCheckout.plan).name})`
+                              : `Pending SasPay payment (${getPlanById(pendingCheckout.plan).name})`}
+                          </p>
+                          <p className="text-neutral-300">
+                            {isFr
+                              ? 'Vous avez déjà lancé un paiement ? Vérifiez-le ici.'
+                              : 'Already completed payment? Verify it here.'}
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          disabled={isVerifyingSasPay}
+                          onClick={() => handleVerifyPendingSasPay(pendingCheckout)}
+                          className="px-4 py-2 bg-white hover:bg-neutral-200 text-black font-semibold text-xs flex items-center gap-1.5 transition-colors cursor-pointer shrink-0 rounded-none"
+                        >
+                          {isVerifyingSasPay ? (
+                            <Loader2 size={13} className="animate-spin" />
+                          ) : (
+                            <RefreshCw size={13} />
+                          )}
+                          <span>{isFr ? 'Vérifier mon paiement' : 'Verify payment'}</span>
+                        </button>
+                      </div>
+                    )}
+
                     {/* Plan Selector */}
                     <div className="space-y-2">
                       <label className="block text-xs font-medium text-neutral-300">
@@ -340,6 +652,33 @@ export const SubscriptionRequestModal: React.FC<SubscriptionRequestModalProps> =
                       </div>
                     </div>
 
+                    {/* Locked Google Account Email */}
+                    <div className="space-y-1.5">
+                      <label
+                        htmlFor="sub-email"
+                        className="block text-xs font-medium text-neutral-300"
+                      >
+                        {isFr
+                          ? 'Compte Google Gmail à activer (verrouillé)'
+                          : 'Google Gmail account to activate (verified)'}
+                      </label>
+                      <div className="flex items-center gap-2 px-3.5 py-2.5 bg-[#0f1117] border border-emerald-500/35 rounded-none">
+                        <ShieldCheck size={15} className="text-emerald-400 shrink-0" />
+                        <input
+                          id="sub-email"
+                          type="email"
+                          readOnly
+                          value={verifiedEmail}
+                          className="w-full bg-transparent text-sm text-white font-mono outline-none cursor-default"
+                        />
+                      </div>
+                      <p className="text-xs text-neutral-500">
+                        {isFr
+                          ? "L'abonnement sera activé automatiquement sur cette adresse Gmail après confirmation du paiement."
+                          : 'Your subscription will be activated automatically on this Gmail address after payment confirmation.'}
+                      </p>
+                    </div>
+
                     {/* Full Name */}
                     <div className="space-y-1.5">
                       <label
@@ -355,36 +694,9 @@ export const SubscriptionRequestModal: React.FC<SubscriptionRequestModalProps> =
                         required
                         value={fullName}
                         onChange={(e) => setFullName(e.target.value)}
-                        placeholder={isFr ? 'Ex : Jean Dupont' : 'Ex: vitrice tchoumi'}
+                        placeholder={isFr ? 'Ex : Jean Dupont' : 'Ex: John Doe'}
                         className="w-full px-3.5 py-2.5 bg-[#0f1117] border border-white/15 focus:border-white text-sm text-white placeholder-neutral-500 outline-none transition-colors rounded-none"
                       />
-                    </div>
-
-                    {/* Account Email */}
-                    <div className="space-y-1.5">
-                      <label
-                        htmlFor="sub-email"
-                        className="block text-xs font-medium text-neutral-300"
-                      >
-                        {isFr
-                          ? 'Adresse e-mail du compte à activer'
-                          : 'Email address of the account to activate'}{' '}
-                        <span className="text-red-400">*</span>
-                      </label>
-                      <input
-                        id="sub-email"
-                        type="email"
-                        required
-                        value={email}
-                        onChange={(e) => setEmail(e.target.value)}
-                        placeholder="exemple@gmail.com"
-                        className="w-full px-3.5 py-2.5 bg-[#0f1117] border border-white/15 focus:border-white text-sm text-white font-mono placeholder-neutral-500 outline-none transition-colors rounded-none"
-                      />
-                      <p className="text-xs text-neutral-500">
-                        {isFr
-                          ? "Indiquez exactement l'adresse e-mail Google utilisée pour vous connecter à Tchoumi IA."
-                          : 'Enter the exact Google email address used to sign in to Tchoumi AI.'}
-                      </p>
                     </div>
 
                     {/* Phone / WhatsApp */}
@@ -410,25 +722,54 @@ export const SubscriptionRequestModal: React.FC<SubscriptionRequestModalProps> =
                     {/* Payment Method */}
                     <div className="space-y-2">
                       <label className="block text-xs font-medium text-neutral-300">
-                        {isFr ? 'Moyen de paiement souhaité' : 'Preferred payment method'}
+                        {isFr ? 'Moyen de paiement' : 'Payment method'}
                       </label>
-                      <div className="grid grid-cols-2 gap-2.5">
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                         {paymentOptions.map((opt) => {
                           const isSelected = paymentMethod === opt.id;
+                          const isSasPayOpt = opt.id === 'saspay';
                           return (
                             <button
                               key={opt.id}
                               type="button"
                               onClick={() => setPaymentMethod(opt.id)}
                               className={cn(
-                                'px-3.5 py-2.5 border text-xs font-medium transition-colors cursor-pointer text-left flex items-center justify-between rounded-none',
+                                'px-3.5 py-2.5 border text-xs font-medium transition-colors cursor-pointer text-left flex flex-col gap-1 rounded-none',
+                                isSasPayOpt && 'sm:col-span-2',
                                 isSelected
                                   ? 'bg-white/[0.08] border-white text-white'
                                   : 'bg-[#0f1117] border-white/12 text-neutral-400 hover:text-neutral-200 hover:border-white/30'
                               )}
                             >
-                              <span>{opt.label}</span>
-                              {isSelected && <Check size={13} className="text-white shrink-0" />}
+                              <div className="flex items-center justify-between gap-2 w-full">
+                                <span className="font-semibold">{opt.label}</span>
+                                <div className="flex items-center gap-2 shrink-0">
+                                  {isSasPayOpt && (
+                                    <span
+                                      className={cn(
+                                        'text-[10px] font-mono px-1.5 py-0.5 border rounded-none',
+                                        sasPayConfig.enabled
+                                          ? 'border-emerald-500/40 text-emerald-300 bg-emerald-500/10'
+                                          : 'border-amber-500/40 text-amber-300 bg-amber-500/10'
+                                      )}
+                                    >
+                                      {sasPayConfig.enabled
+                                        ? sasPayConfig.mode === 'sandbox'
+                                          ? 'SANDBOX'
+                                          : 'ACTIF'
+                                        : isFr
+                                          ? 'CLÉ REQUISE'
+                                          : 'KEY NEEDED'}
+                                    </span>
+                                  )}
+                                  {isSelected && <Check size={13} className="text-white shrink-0" />}
+                                </div>
+                              </div>
+                              {opt.hint && (
+                                <span className="text-[11px] text-neutral-400 font-normal">
+                                  {opt.hint}
+                                </span>
+                              )}
                             </button>
                           );
                         })}
@@ -436,28 +777,30 @@ export const SubscriptionRequestModal: React.FC<SubscriptionRequestModalProps> =
                     </div>
 
                     {/* Optional Notes */}
-                    <div className="space-y-1.5">
-                      <label
-                        htmlFor="sub-notes"
-                        className="block text-xs font-medium text-neutral-300"
-                      >
-                        {isFr
-                          ? 'Message ou référence de transaction (optionnel)'
-                          : 'Message or payment reference (optional)'}
-                      </label>
-                      <textarea
-                        id="sub-notes"
-                        rows={3}
-                        value={notes}
-                        onChange={(e) => setNotes(e.target.value)}
-                        placeholder={
-                          isFr
-                            ? 'Ex : ID de transaction ou précision sur votre demande...'
-                            : 'Ex: Transaction ID or details about your request...'
-                        }
-                        className="w-full px-3.5 py-2.5 bg-[#0f1117] border border-white/15 focus:border-white text-sm text-white placeholder-neutral-500 outline-none resize-none transition-colors rounded-none"
-                      />
-                    </div>
+                    {paymentMethod !== 'saspay' && (
+                      <div className="space-y-1.5">
+                        <label
+                          htmlFor="sub-notes"
+                          className="block text-xs font-medium text-neutral-300"
+                        >
+                          {isFr
+                            ? 'Message ou référence de transaction (optionnel)'
+                            : 'Message or payment reference (optional)'}
+                        </label>
+                        <textarea
+                          id="sub-notes"
+                          rows={3}
+                          value={notes}
+                          onChange={(e) => setNotes(e.target.value)}
+                          placeholder={
+                            isFr
+                              ? 'Ex : ID de transaction ou précision sur votre demande...'
+                              : 'Ex: Transaction ID or details about your request...'
+                          }
+                          className="w-full px-3.5 py-2.5 bg-[#0f1117] border border-white/15 focus:border-white text-sm text-white placeholder-neutral-500 outline-none resize-none transition-colors rounded-none"
+                        />
+                      </div>
+                    )}
 
                     {formError && (
                       <div className="p-4 border border-red-500/40 bg-red-500/10 text-xs text-red-200 flex items-start gap-2.5 rounded-none">
@@ -494,13 +837,25 @@ export const SubscriptionRequestModal: React.FC<SubscriptionRequestModalProps> =
                         {isSubmitting ? (
                           <>
                             <Loader2 size={16} className="animate-spin" />
-                            <span>{isFr ? 'Envoi en cours...' : 'Submitting...'}</span>
+                            <span>
+                              {paymentMethod === 'saspay'
+                                ? isFr
+                                  ? 'Ouverture de SasPay...'
+                                  : 'Opening SasPay...'
+                                : isFr
+                                  ? 'Envoi en cours...'
+                                  : 'Submitting...'}
+                            </span>
                           </>
                         ) : (
                           <span>
-                            {isFr
-                              ? 'Envoyer la demande d’abonnement'
-                              : 'Submit subscription request'}
+                            {paymentMethod === 'saspay'
+                              ? isFr
+                                ? `Payer ${activePlanDef.priceFcfa.toLocaleString('fr-FR')} FCFA avec SasPay`
+                                : `Pay ${activePlanDef.priceFcfa.toLocaleString('en-US')} FCFA with SasPay`
+                              : isFr
+                                ? 'Envoyer la demande manuelle'
+                                : 'Submit manual request'}
                           </span>
                         )}
                       </button>
@@ -528,7 +883,7 @@ export const SubscriptionRequestModal: React.FC<SubscriptionRequestModalProps> =
 
                 <div className="border-t border-white/10 pt-5 space-y-2.5">
                   <p className="text-xs font-medium text-neutral-300">
-                    {isFr ? 'Inclus dans cette formule' : 'Included in this plan'}
+                    {isFr ? 'Avantages exclusifs débloqués' : 'Exclusive perks unlocked'}
                   </p>
                   <ul className="space-y-2">
                     {activePlanDef.features[language].map((feat, idx) => (
@@ -554,26 +909,26 @@ export const SubscriptionRequestModal: React.FC<SubscriptionRequestModalProps> =
 
                 <div className="border-t border-white/10 pt-5 space-y-2">
                   <p className="text-xs font-medium text-neutral-300">
-                    {isFr ? 'Procédure d’activation' : 'Activation process'}
+                    {isFr ? 'Activation automatique SasPay' : 'SasPay automatic activation'}
                   </p>
                   <ol className="space-y-1.5 text-xs text-neutral-400 leading-relaxed">
                     <li>
                       <span className="font-mono text-neutral-300 mr-1.5">01.</span>
                       {isFr
-                        ? 'Soumettez votre demande via ce formulaire.'
-                        : 'Submit your request using this form.'}
+                        ? 'Connectez votre compte Google Gmail.'
+                        : 'Sign in with your Google Gmail account.'}
                     </li>
                     <li>
                       <span className="font-mono text-neutral-300 mr-1.5">02.</span>
                       {isFr
-                        ? 'Votre paiement est vérifié par l’équipe Tchoumi IA.'
-                        : 'Your payment is verified by the Tchoumi AI team.'}
+                        ? 'Réglez par Mobile Money (OM/MTN) ou Carte sur SasPay.'
+                        : 'Pay via Mobile Money or Card on SasPay.'}
                     </li>
                     <li>
                       <span className="font-mono text-neutral-300 mr-1.5">03.</span>
                       {isFr
-                        ? 'L’abonnement est activé directement sur votre compte Google.'
-                        : 'Your subscription is activated directly on your Google account.'}
+                        ? 'Votre forfait est activé immédiatement sur votre Gmail.'
+                        : 'Your plan is activated immediately on your Gmail.'}
                     </li>
                   </ol>
                 </div>

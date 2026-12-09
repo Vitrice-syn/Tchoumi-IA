@@ -1,20 +1,45 @@
 import express from "express";
 import http from "http";
 import path from "path";
+import fs from "fs";
+import crypto from "crypto";
+import { initializeApp as initializeAdminApp, getApps as getAdminApps, getApp as getAdminApp } from "firebase-admin/app";
+import { getAuth as getAdminAuth } from "firebase-admin/auth";
 import { GoogleGenAI, LiveServerMessage, Modality } from "@google/genai";
 import { WebSocketServer, WebSocket } from "ws";
 import dotenv from "dotenv";
 import { TCHOUMI_SYSTEM_PROMPT } from "./src/lib/systemPrompt";
-import { getModelById, TCHOUMI_MODELS } from "./src/lib/models";
+import { getModelById, TCHOUMI_MODELS, TCHOUMI_PLANS } from "./src/lib/models";
 
 dotenv.config({ path: ".env.local" });
 dotenv.config();
 
+function getFirebaseProjectId(): string {
+  try {
+    const cfgPath = path.join(process.cwd(), "firebase-applet-config.json");
+    const parsed = JSON.parse(fs.readFileSync(cfgPath, "utf-8"));
+    return String(parsed?.projectId || "tchoumi-ia-a5331");
+  } catch {
+    return "tchoumi-ia-a5331";
+  }
+}
+
+const firebaseAdminApp = getAdminApps().length
+  ? getAdminApp()
+  : initializeAdminApp({ projectId: getFirebaseProjectId() });
+
 const app = express();
 const PORT = Number(process.env.PORT) || 3000;
 
-// Body parsing with support for image/file base64 attachments
-app.use(express.json({ limit: "50mb" }));
+// Body parsing with rawBody preservation for webhook HMAC verification and file attachment support
+app.use(
+  express.json({
+    limit: "50mb",
+    verify: (req, _res, buf) => {
+      (req as express.Request & { rawBody?: Buffer }).rawBody = buf;
+    },
+  })
+);
 app.use(express.urlencoded({ extended: true, limit: "50mb" }));
 
 const ALLOWED_MODELS = new Set([
@@ -70,6 +95,454 @@ app.get("/api/config", (_req, res) => {
     hasServerApiKey: !!getServerGeminiApiKey(),
     defaultModel: "gemini-4-hydrogen",
   });
+});
+
+// ==========================================
+// SASPAY PAYMENT GATEWAY INTEGRATION (api.saspay.me)
+// ==========================================
+const EPHEMERAL_PAYMENT_SECRET = crypto.randomBytes(32).toString("hex");
+const verifiedSasPaySessions = new Map<
+  string,
+  { status: string; amount?: string; currency?: string; email?: string; receivedAt: number }
+>();
+
+function getSasPayConfig() {
+  const secretKey = (process.env.SASPAY_SECRET_KEY || "")
+    .trim()
+    .replace(/^["']|["']$/g, "");
+  const webhookSecret = (process.env.SASPAY_WEBHOOK_SECRET || "")
+    .trim()
+    .replace(/^["']|["']$/g, "");
+  const isSandbox = secretKey.startsWith("sk_test_");
+  const envBase = (process.env.SASPAY_API_BASE_URL || "")
+    .trim()
+    .replace(/\/+$/, "");
+  const baseUrl = envBase
+    ? envBase
+    : isSandbox
+      ? "https://sandbox-api.saspay.me/api/v1"
+      : "https://api.saspay.me/api/v1";
+  return {
+    secretKey,
+    webhookSecret,
+    isSandbox,
+    baseUrl,
+    enabled: Boolean(secretKey),
+  };
+}
+
+function getPaymentSigningSecret(): string {
+  const { webhookSecret, secretKey } = getSasPayConfig();
+  return webhookSecret || secretKey || EPHEMERAL_PAYMENT_SECRET;
+}
+
+function signHmacToken(payload: Record<string, unknown>): string {
+  const body = Buffer.from(JSON.stringify(payload), "utf-8").toString("base64url");
+  const sig = crypto
+    .createHmac("sha256", getPaymentSigningSecret())
+    .update(body)
+    .digest("base64url");
+  return `${body}.${sig}`;
+}
+
+function verifyHmacToken<T extends Record<string, unknown>>(token: string): T | null {
+  if (!token || typeof token !== "string") return null;
+  const parts = token.split(".");
+  if (parts.length !== 2) return null;
+  const [body, providedSig] = parts;
+  if (!body || !providedSig) return null;
+
+  const expectedSig = crypto
+    .createHmac("sha256", getPaymentSigningSecret())
+    .update(body)
+    .digest("base64url");
+
+  const a = Buffer.from(providedSig);
+  const b = Buffer.from(expectedSig);
+  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
+    return null;
+  }
+
+  try {
+    return JSON.parse(Buffer.from(body, "base64url").toString("utf-8")) as T;
+  } catch {
+    return null;
+  }
+}
+
+async function verifyFirebaseBearer(
+  req: express.Request
+): Promise<{ uid: string; email: string } | null> {
+  const authHeader = String(req.headers.authorization || "");
+  if (!authHeader.startsWith("Bearer ")) return null;
+  const idToken = authHeader.slice(7).trim();
+  if (!idToken) return null;
+
+  try {
+    const decoded = await getAdminAuth(firebaseAdminApp).verifyIdToken(idToken);
+    const email = (decoded.email || "").toLowerCase().trim();
+    if (!decoded.uid || !email || decoded.email_verified === false) {
+      return null;
+    }
+    return { uid: decoded.uid, email };
+  } catch (err) {
+    console.warn("[Auth] Failed Firebase ID token check:", err);
+    return null;
+  }
+}
+
+function normalizeReturnOrigin(rawOrigin: unknown): string {
+  const fallback = (process.env.APP_URL || "https://tchoumi-ia.com").trim().replace(/\/+$/, "");
+  if (typeof rawOrigin !== "string" || !rawOrigin.trim()) return fallback;
+  try {
+    const parsed = new URL(rawOrigin.trim());
+    if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return fallback;
+    return `${parsed.protocol}//${parsed.host}`;
+  } catch {
+    return fallback;
+  }
+}
+
+function isSasPayPaidStatus(status: unknown): boolean {
+  const s = String(status || "").toUpperCase().trim();
+  return s === "PAID" || s === "SUCCESS" || s === "SUCCEEDED" || s === "COMPLETED";
+}
+
+app.get("/api/payments/saspay/config", (_req, res) => {
+  const cfg = getSasPayConfig();
+  res.json({
+    enabled: cfg.enabled,
+    mode: cfg.isSandbox ? "sandbox" : "live",
+    currency: "XAF",
+  });
+});
+
+app.post("/api/payments/saspay/create-checkout", async (req, res) => {
+  const authUser = await verifyFirebaseBearer(req);
+  if (!authUser) {
+    return res.status(401).json({
+      error: "Connexion Google requise avec un e-mail vérifié pour souscrire à un abonnement.",
+    });
+  }
+
+  const cfg = getSasPayConfig();
+  if (!cfg.enabled) {
+    return res.status(503).json({
+      error:
+        "La passerelle SasPay n'est pas encore configurée sur le serveur (variable SASPAY_SECRET_KEY manquante).",
+    });
+  }
+
+  const { plan, fullName, phone, returnOrigin } = req.body ?? {};
+  if (plan !== "plus" && plan !== "pro" && plan !== "ultra") {
+    return res.status(400).json({ error: "Formule d'abonnement invalide." });
+  }
+
+  const planDef = TCHOUMI_PLANS.find((p) => p.id === plan);
+  if (!planDef || planDef.priceFcfa <= 0) {
+    return res.status(400).json({ error: "Tarif introuvable pour cette formule." });
+  }
+
+  const cleanName = typeof fullName === "string" ? fullName.trim().slice(0, 120) : "";
+  const cleanPhone = typeof phone === "string" ? phone.trim().slice(0, 40) : "";
+  if (cleanName.length < 2) {
+    return res.status(400).json({ error: "Veuillez saisir votre nom complet." });
+  }
+  if (cleanPhone.length < 6) {
+    return res.status(400).json({ error: "Veuillez saisir un numéro de téléphone valide." });
+  }
+
+  const requestId = `req_${Date.now()}_${crypto.randomBytes(4).toString("hex")}`;
+  const origin = normalizeReturnOrigin(returnOrigin);
+  const returnUrl = `${origin}/?saspay_return=1&ref=${encodeURIComponent(requestId)}`;
+
+  try {
+    const saspayResp = await fetch(`${cfg.baseUrl}/checkout-sessions/`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${cfg.secretKey}`,
+        "Content-Type": "application/json",
+        Accept: "application/json",
+      },
+      body: JSON.stringify({
+        amount: planDef.priceFcfa.toFixed(2),
+        currency: "XAF",
+        description: `Tchoumi IA - ${planDef.name} (1 mois) · ${authUser.email}`,
+        return_url: returnUrl,
+        customer_email: authUser.email,
+        customer_name: cleanName,
+        metadata: {
+          request_id: requestId,
+          uid: authUser.uid,
+          email: authUser.email,
+          plan,
+          phone: cleanPhone,
+        },
+      }),
+    });
+
+    const jsonBody = (await saspayResp.json().catch(() => ({}))) as Record<string, any>;
+    const data = (jsonBody?.data && typeof jsonBody.data === "object" ? jsonBody.data : jsonBody) as Record<
+      string,
+      any
+    >;
+
+    if (!saspayResp.ok || !data?.checkout_url) {
+      const apiMsg =
+        jsonBody?.message ||
+        jsonBody?.error ||
+        jsonBody?.detail ||
+        `SasPay HTTP ${saspayResp.status}`;
+      console.warn("[SasPay] create-checkout failed:", saspayResp.status, jsonBody);
+      return res.status(502).json({
+        error: `Impossible d'initialiser le paiement SasPay (${String(apiMsg)}).`,
+      });
+    }
+
+    const checkoutUrl = String(data.checkout_url);
+    let parsedCheckout: URL;
+    try {
+      parsedCheckout = new URL(checkoutUrl);
+    } catch {
+      return res.status(502).json({ error: "URL de paiement SasPay invalide." });
+    }
+    if (parsedCheckout.protocol !== "https:") {
+      return res.status(502).json({ error: "URL de paiement SasPay non sécurisée." });
+    }
+
+    const sessionId = String(data.id || data.session_id || data.slug || requestId);
+    const checkoutToken = signHmacToken({
+      requestId,
+      sessionId,
+      uid: authUser.uid,
+      email: authUser.email,
+      plan,
+      amountFcfa: planDef.priceFcfa,
+      issuedAt: Date.now(),
+    });
+
+    return res.json({
+      checkoutUrl,
+      sessionId,
+      requestId,
+      checkoutToken,
+      amountFcfa: planDef.priceFcfa,
+      currency: "XAF",
+      mode: cfg.isSandbox ? "sandbox" : "live",
+    });
+  } catch (err) {
+    console.error("[SasPay] create-checkout exception:", err);
+    return res.status(502).json({
+      error: "Erreur de connexion avec la passerelle SasPay. Veuillez réessayer.",
+    });
+  }
+});
+
+app.post("/api/payments/saspay/verify", async (req, res) => {
+  const authUser = await verifyFirebaseBearer(req);
+  if (!authUser) {
+    return res.status(401).json({ error: "Authentification Google requise." });
+  }
+
+  const { checkoutToken } = req.body ?? {};
+  const tokenData = verifyHmacToken<{
+    requestId: string;
+    sessionId: string;
+    uid: string;
+    email: string;
+    plan: "plus" | "pro" | "ultra";
+    amountFcfa: number;
+    issuedAt: number;
+  }>(String(checkoutToken || ""));
+
+  if (!tokenData) {
+    return res.status(400).json({ error: "Jeton de session de paiement invalide ou expiré." });
+  }
+  if (tokenData.uid !== authUser.uid || tokenData.email !== authUser.email) {
+    return res.status(403).json({
+      error: "Ce paiement appartient à un autre compte Google.",
+    });
+  }
+  if (Date.now() - tokenData.issuedAt > 7 * 24 * 60 * 60 * 1000) {
+    return res.status(400).json({ error: "Session de paiement expirée." });
+  }
+
+  const cfg = getSasPayConfig();
+  if (!cfg.enabled) {
+    return res.status(503).json({ error: "Passerelle SasPay non configurée." });
+  }
+
+  let confirmedPaid = false;
+  let remoteStatus = "PENDING";
+
+  const webhookMatch = verifiedSasPaySessions.get(tokenData.sessionId);
+  if (webhookMatch && isSasPayPaidStatus(webhookMatch.status)) {
+    confirmedPaid = true;
+    remoteStatus = webhookMatch.status;
+  }
+
+  if (!confirmedPaid) {
+    try {
+      const checkResp = await fetch(
+        `${cfg.baseUrl}/checkout-sessions/${encodeURIComponent(tokenData.sessionId)}/`,
+        {
+          headers: {
+            Authorization: `Bearer ${cfg.secretKey}`,
+            Accept: "application/json",
+          },
+        }
+      );
+
+      if (checkResp.ok) {
+        const jsonBody = (await checkResp.json().catch(() => ({}))) as Record<string, any>;
+        const data = (jsonBody?.data && typeof jsonBody.data === "object" ? jsonBody.data : jsonBody) as Record<
+          string,
+          any
+        >;
+        remoteStatus = String(
+          data?.status || data?.payment_status || data?.transaction?.status || "PENDING"
+        );
+        const txStatus = data?.transaction?.status;
+        const paidAmountRaw = data?.amount ?? data?.transaction?.amount;
+        const paidCurrency = String(data?.currency || data?.transaction?.currency || "XAF").toUpperCase();
+        const paidAmountNum = paidAmountRaw !== undefined ? Number(paidAmountRaw) : tokenData.amountFcfa;
+
+        if (
+          (isSasPayPaidStatus(remoteStatus) || isSasPayPaidStatus(txStatus)) &&
+          paidCurrency === "XAF" &&
+          Number.isFinite(paidAmountNum) &&
+          paidAmountNum >= tokenData.amountFcfa
+        ) {
+          confirmedPaid = true;
+        }
+      }
+    } catch (err) {
+      console.warn("[SasPay] checkout session lookup failed:", err);
+    }
+  }
+
+  if (!confirmedPaid) {
+    return res.json({
+      verified: false,
+      status: remoteStatus,
+      requestId: tokenData.requestId,
+      sessionId: tokenData.sessionId,
+    });
+  }
+
+  const now = Date.now();
+  const expiresAt = now + 31 * 24 * 60 * 60 * 1000; // 31 days monthly cycle
+  const proofPayload = {
+    uid: authUser.uid,
+    email: authUser.email,
+    plan: tokenData.plan,
+    sessionId: tokenData.sessionId,
+    amountFcfa: tokenData.amountFcfa,
+    currency: "XAF",
+    activatedAt: now,
+    expiresAt,
+  };
+  const proofToken = signHmacToken(proofPayload);
+
+  return res.json({
+    verified: true,
+    requestId: tokenData.requestId,
+    subscriptionProof: {
+      token: proofToken,
+      ...proofPayload,
+    },
+  });
+});
+
+app.post("/api/payments/saspay/validate-proof", async (req, res) => {
+  const authUser = await verifyFirebaseBearer(req);
+  if (!authUser) {
+    return res.status(401).json({ valid: false });
+  }
+
+  const { token } = req.body ?? {};
+  const decoded = verifyHmacToken<{
+    uid: string;
+    email: string;
+    plan: "plus" | "pro" | "ultra";
+    sessionId: string;
+    amountFcfa: number;
+    currency: string;
+    activatedAt: number;
+    expiresAt: number;
+  }>(String(token || ""));
+
+  if (
+    !decoded ||
+    decoded.uid !== authUser.uid ||
+    decoded.email !== authUser.email ||
+    decoded.expiresAt <= Date.now() ||
+    (decoded.plan !== "plus" && decoded.plan !== "pro" && decoded.plan !== "ultra")
+  ) {
+    return res.json({ valid: false });
+  }
+
+  return res.json({
+    valid: true,
+    plan: decoded.plan,
+    expiresAt: decoded.expiresAt,
+  });
+});
+
+app.post("/api/payments/saspay/webhook", (req, res) => {
+  const cfg = getSasPayConfig();
+  if (!cfg.webhookSecret) {
+    return res.status(503).json({ error: "SASPAY_WEBHOOK_SECRET not configured" });
+  }
+
+  const signature = String(
+    req.headers["x-webhook-signature"] || req.headers["x-saspay-signature"] || ""
+  ).trim();
+  const timestamp = String(
+    req.headers["x-webhook-timestamp"] || req.headers["x-saspay-timestamp"] || ""
+  ).trim();
+  const rawBodyBuf = (req as express.Request & { rawBody?: Buffer }).rawBody;
+  const rawBodyStr = rawBodyBuf ? rawBodyBuf.toString("utf-8") : JSON.stringify(req.body || {});
+
+  if (!signature || !timestamp) {
+    return res.status(401).json({ error: "Missing webhook signature headers" });
+  }
+
+  const tsNum = Number(timestamp);
+  const nowSec = Math.floor(Date.now() / 1000);
+  if (!Number.isFinite(tsNum) || Math.abs(nowSec - tsNum) > 300) {
+    return res.status(401).json({ error: "Stale or invalid webhook timestamp" });
+  }
+
+  const expectedHex = crypto
+    .createHmac("sha256", cfg.webhookSecret)
+    .update(`${timestamp}.${rawBodyStr}`)
+    .digest("hex");
+
+  const sigClean = signature.replace(/^sha256=/i, "").toLowerCase();
+  const a = Buffer.from(sigClean);
+  const b = Buffer.from(expectedHex.toLowerCase());
+  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
+    return res.status(401).json({ error: "Invalid webhook signature" });
+  }
+
+  const eventName = String(req.body?.event || "").toLowerCase();
+  const data = req.body?.data || {};
+  const sessionKey = String(
+    data?.checkout_session_id || data?.session_id || data?.id || data?.reference || ""
+  );
+
+  if (sessionKey && (eventName === "transaction.success" || isSasPayPaidStatus(data?.status))) {
+    verifiedSasPaySessions.set(sessionKey, {
+      status: "PAID",
+      amount: data?.amount ? String(data.amount) : undefined,
+      currency: data?.currency ? String(data.currency) : undefined,
+      email: data?.customer?.email ? String(data.customer.email).toLowerCase() : undefined,
+      receivedAt: Date.now(),
+    });
+  }
+
+  return res.status(200).json({ received: true });
 });
 
 // Image Generation Proxy (supports authenticated watermark-free gen.pollinations.ai and filters busy cards)

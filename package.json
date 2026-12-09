@@ -25,6 +25,7 @@
     "esbuild": "^0.28.2",
     "express": "^4.21.2",
     "firebase": "^12.11.0",
+    "firebase-admin": "^13.10.0",
     "katex": "^0.18.4",
     "lucide-react": "^0.546.0",
     "motion": "^12.23.24",
