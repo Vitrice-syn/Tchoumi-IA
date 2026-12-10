@@ -335,3 +335,75 @@ export async function generateImage(
     throw err;
   }
 }
+
+export async function generateVideo(
+  prompt: string,
+  options?: GenerateImageOptions
+): Promise<string> {
+  if (options?.signal?.aborted) {
+    throw new Error("Generation aborted");
+  }
+
+  let cleanPrompt = prompt
+    .replace(/[\u2018\u2019]/g, "'")
+    .replace(/^\/video\s*/i, "")
+    .replace(
+      /^.*?(peux-tu\s+|pouvez-vous\s+|veuillez\s+|s'il te plaît\s+|stp\s+|je veux\s+|j'aimerais\s+)?(me\s+|nous\s+)?(g[eéèê]n[eéèê]re|g[eéèê]n[eéèê]rer|cr[eéèê]e|cr[eéèê]er|fais|faire|fait|produis|produire|r[eé]alise|realiser|anime|animer|generate|create|make|render)\s*(-moi|-nous|moi|nous|me|us)?\s*(une?\s+vid[eé]o|un\s+clip|un\s+film|un\s+reel|une\s+animation|a\s+video|a\s+clip|an\s+animation)?\s*(de|d'|du|des|d'un|d'une|pour|sur|avec|about|of|showing)?\s*/i,
+      ""
+    )
+    .trim();
+
+  if (!cleanPrompt || cleanPrompt.length < 2) {
+    cleanPrompt = prompt.trim();
+  }
+
+  const onProgress = options?.onProgress;
+  let currentPct = 4;
+  onProgress?.(currentPct);
+
+  const startedAt = Date.now();
+  const progressTimer = window.setInterval(() => {
+    const elapsed = Date.now() - startedAt;
+    const simulated = Math.min(94, Math.max(4, Math.round(95 * (1 - Math.exp(-elapsed / 16000)))));
+    if (simulated > currentPct) {
+      currentPct = simulated;
+      onProgress?.(currentPct);
+    }
+  }, 240);
+
+  try {
+    const response = await fetch("/api/video/generate", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ prompt: cleanPrompt }),
+      signal: options?.signal,
+    });
+
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok || !data?.videoUrl) {
+      throw new Error(
+        String(
+          data?.error ||
+            `Le générateur vidéo a répondu avec l'erreur ${response.status}.`
+        )
+      );
+    }
+
+    window.clearInterval(progressTimer);
+    onProgress?.(100);
+    await new Promise((r) => window.setTimeout(r, 180));
+    return String(data.videoUrl);
+  } catch (err) {
+    window.clearInterval(progressTimer);
+    if (
+      options?.signal?.aborted ||
+      (err instanceof Error &&
+        (err.name === "AbortError" || err.message === "Generation aborted"))
+    ) {
+      throw new Error("Generation aborted");
+    }
+    throw err;
+  }
+}

@@ -12,7 +12,7 @@ export const TCHOUMI_FOUNDER_PHOTOS: FounderPhoto[] = [
     id: "tchoumi-1",
     url: "/images/tchoumi/tchoumi_1.jpg",
     title: "Tchoumi Chilic Vitrice",
-    description: "Fondateur & PDG de Vitronix Life, Créateur de Tchoumi IA"
+    description: "Fondateur et Directeur Général de TCV Technologies et IA Labs, Créateur de Tchoumi IA"
   },
   {
     id: "tchoumi-2",
@@ -30,7 +30,7 @@ export const TCHOUMI_FOUNDER_PHOTOS: FounderPhoto[] = [
     id: "tchoumi-4",
     url: "/images/tchoumi/tchoumi_4.jpg",
     title: "Tchoumi Chilic Vitrice - Innovation & Leadership",
-    description: "Bâtisseur de l'écosystème technologique Vitronix Life"
+    description: "Bâtisseur de l'écosystème technologique TCV Technologies et IA Labs"
   },
   {
     id: "tchoumi-5",

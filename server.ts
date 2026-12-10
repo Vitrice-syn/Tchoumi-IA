@@ -6,6 +6,7 @@ import crypto from "crypto";
 import { initializeApp as initializeAdminApp, getApps as getAdminApps, getApp as getAdminApp } from "firebase-admin/app";
 import { getAuth as getAdminAuth } from "firebase-admin/auth";
 import { GoogleGenAI, LiveServerMessage, Modality } from "@google/genai";
+import { InferenceClient } from "@huggingface/inference";
 import { WebSocketServer, WebSocket } from "ws";
 import dotenv from "dotenv";
 import { TCHOUMI_SYSTEM_PROMPT } from "./src/lib/systemPrompt";
@@ -62,6 +63,11 @@ function getServerGroqApiKey(): string {
   return raw.trim().replace(/^["']|["']$/g, "");
 }
 
+function getServerHfToken(): string {
+  const raw = process.env.HF_TOKEN || process.env.HUGGINGFACE_TOKEN || "";
+  return raw.trim().replace(/^["']|["']$/g, "");
+}
+
 function createGeminiClient(): GoogleGenAI {
   return new GoogleGenAI({
     apiKey: getServerGeminiApiKey(),
@@ -92,6 +98,7 @@ app.get("/api/health", (_req, res) => {
     timestamp: Date.now(),
     hasServerKey: Boolean(getServerGeminiApiKey() || getServerGroqApiKey()),
     hasGroqFallback: Boolean(getServerGroqApiKey()),
+    hasVideoKey: Boolean(getServerHfToken() || process.env.POLLINATIONS_API_KEY),
   });
 });
 
@@ -100,6 +107,7 @@ app.get("/api/config", (_req, res) => {
   res.json({
     hasServerApiKey: Boolean(getServerGeminiApiKey() || getServerGroqApiKey()),
     hasGroqFallback: Boolean(getServerGroqApiKey()),
+    hasVideoKey: Boolean(getServerHfToken() || process.env.POLLINATIONS_API_KEY),
     defaultModel: "gemini-4-hydrogen",
   });
 });
@@ -792,6 +800,312 @@ app.get("/api/image/render", async (req, res) => {
     error:
       "Le générateur d'images gratuit est momentanément saturé. Veuillez réessayer dans quelques secondes (ou ajoutez une clé gratuite POLLINATIONS_API_KEY sur enter.pollinations.ai pour supprimer toute attente et tout filigrane).",
   });
+});
+
+// Video Generation via Hugging Face Inference Providers (Wan 2.2 / Wan 2.1 / LTX-Video / HunyuanVideo)
+interface CachedVideoEntry {
+  buffer: Buffer;
+  mimeType: string;
+  createdAt: number;
+}
+
+const generatedVideosCache = new Map<string, CachedVideoEntry>();
+const inFlightVideoJobs = new Map<string, Promise<CachedVideoEntry>>();
+const MAX_CACHED_VIDEOS = 12;
+
+function saveVideoToCache(videoId: string, entry: CachedVideoEntry) {
+  if (generatedVideosCache.size >= MAX_CACHED_VIDEOS) {
+    const oldestKey = generatedVideosCache.keys().next().value;
+    if (oldestKey) {
+      generatedVideosCache.delete(oldestKey);
+    }
+  }
+  generatedVideosCache.set(videoId, entry);
+}
+
+async function enhanceVideoPromptForDiffusion(rawPrompt: string): Promise<string> {
+  const cleaned = rawPrompt.trim().slice(0, 600);
+  if (!cleaned) return "A cinematic high-definition video scene";
+
+  const groqKey = getServerGroqApiKey();
+  if (groqKey) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 3500);
+    try {
+      const resp = await fetch("https://api.groq.com/openai/v1/chat/completions", {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${groqKey}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          model: "openai/gpt-oss-20b",
+          reasoning_format: "hidden",
+          max_completion_tokens: 180,
+          messages: [
+            {
+              role: "system",
+              content:
+                "Translate and expand the user's video request into a single concise, vivid English text-to-video prompt (max 60 words). Include camera motion, lighting, and smooth action. Output ONLY the prompt text, no quotes or explanations.",
+            },
+            { role: "user", content: cleaned },
+          ],
+        }),
+        signal: controller.signal,
+      });
+      clearTimeout(timer);
+      if (resp.ok) {
+        const json = (await resp.json().catch(() => ({}))) as Record<string, any>;
+        const out = String(json?.choices?.[0]?.message?.content || "").trim();
+        if (out.length >= 6) return out.slice(0, 450);
+      }
+    } catch {
+      clearTimeout(timer);
+    }
+  }
+
+  return cleaned;
+}
+
+async function generateMp4VideoBuffer(
+  rawPrompt: string,
+  signal?: AbortSignal
+): Promise<CachedVideoEntry> {
+  const hfToken = getServerHfToken();
+  const pollinationsKey = (process.env.POLLINATIONS_API_KEY || "")
+    .trim()
+    .replace(/^["']|["']$/g, "");
+
+  if (!hfToken && !pollinationsKey) {
+    throw new Error(
+      "Aucune clé API vidéo configurée sur le serveur. Ajoutez HF_TOKEN (Hugging Face) dans Settings > Secrets ou dans les variables d'environnement Render."
+    );
+  }
+
+  const videoPrompt = await enhanceVideoPromptForDiffusion(rawPrompt);
+  const errors: string[] = [];
+
+  if (hfToken) {
+    const hf = new InferenceClient(hfToken);
+    const hfCandidates: Array<{ model: string; provider: "auto" | "fal-ai" | "wavespeed" | "replicate" }> = [
+      { model: "Wan-AI/Wan2.2-TI2V-5B", provider: "auto" },
+      { model: "Wan-AI/Wan2.1-T2V-14B", provider: "auto" },
+      { model: "Lightricks/LTX-Video", provider: "auto" },
+      { model: "tencent/HunyuanVideo", provider: "auto" },
+    ];
+
+    for (const candidate of hfCandidates) {
+      if (signal?.aborted) {
+        throw new Error("Generation aborted");
+      }
+
+      const controller = new AbortController();
+      const abortOnParent = () => controller.abort();
+      signal?.addEventListener("abort", abortOnParent, { once: true });
+      const timeoutId = setTimeout(() => controller.abort(), 140000);
+
+      try {
+        const videoBlob = await hf.textToVideo(
+          {
+            model: candidate.model,
+            inputs: videoPrompt,
+            provider: candidate.provider,
+          },
+          { signal: controller.signal }
+        );
+        clearTimeout(timeoutId);
+        signal?.removeEventListener("abort", abortOnParent);
+
+        const arrayBuf = await videoBlob.arrayBuffer();
+        const buffer = Buffer.from(arrayBuf);
+        if (buffer.byteLength >= 8192) {
+          const mimeType =
+            videoBlob.type && videoBlob.type.startsWith("video/")
+              ? videoBlob.type
+              : "video/mp4";
+          return {
+            buffer,
+            mimeType,
+            createdAt: Date.now(),
+          };
+        }
+        errors.push(`${candidate.model}: vidéo vide reçue`);
+      } catch (err: any) {
+        clearTimeout(timeoutId);
+        signal?.removeEventListener("abort", abortOnParent);
+        if (signal?.aborted) {
+          throw new Error("Generation aborted");
+        }
+        const msg = String(err?.message || err || "Unknown error");
+        console.warn(`[Video][HF] ${candidate.model} failed:`, msg);
+        errors.push(`${candidate.model}: ${msg.slice(0, 140)}`);
+
+        const lower = msg.toLowerCase();
+        if (
+          lower.includes("401") ||
+          lower.includes("invalid token") ||
+          lower.includes("unauthorized") ||
+          lower.includes("403")
+        ) {
+          throw new Error(
+            "Le jeton Hugging Face (HF_TOKEN) a été refusé. Vérifiez que vous avez bien activé l'autorisation 'Make calls to Inference Providers' sur votre token Fine-grained."
+          );
+        }
+      }
+    }
+  }
+
+  // Optional secondary video fallback if POLLINATIONS_API_KEY is configured
+  if (pollinationsKey && !signal?.aborted) {
+    const controller = new AbortController();
+    const abortOnParent = () => controller.abort();
+    signal?.addEventListener("abort", abortOnParent, { once: true });
+    const timeoutId = setTimeout(() => controller.abort(), 120000);
+    try {
+      const encoded = encodeURIComponent(videoPrompt);
+      const url = `https://gen.pollinations.ai/video/${encoded}?model=wan&duration=8&nologo=true`;
+      const upstream = await fetch(url, {
+        headers: {
+          Authorization: `Bearer ${pollinationsKey}`,
+          Accept: "video/mp4,video/*,*/*;q=0.8",
+        },
+        signal: controller.signal,
+      });
+      clearTimeout(timeoutId);
+      signal?.removeEventListener("abort", abortOnParent);
+
+      if (upstream.ok) {
+        const ct = (upstream.headers.get("content-type") || "video/mp4").toLowerCase();
+        if (ct.startsWith("video/") || ct.includes("octet-stream")) {
+          const buffer = Buffer.from(await upstream.arrayBuffer());
+          if (buffer.byteLength >= 8192) {
+            return {
+              buffer,
+              mimeType: ct.startsWith("video/") ? ct : "video/mp4",
+              createdAt: Date.now(),
+            };
+          }
+        }
+      }
+      errors.push(`Pollinations Video HTTP ${upstream.status}`);
+    } catch (err: any) {
+      clearTimeout(timeoutId);
+      signal?.removeEventListener("abort", abortOnParent);
+      errors.push(`Pollinations Video: ${String(err?.message || err).slice(0, 120)}`);
+    }
+  }
+
+  const combinedErr = errors.join(" | ");
+  const lowerCombined = combinedErr.toLowerCase();
+  if (
+    lowerCombined.includes("402") ||
+    lowerCombined.includes("credit") ||
+    lowerCombined.includes("payment") ||
+    lowerCombined.includes("depleted") ||
+    lowerCombined.includes("exceeded")
+  ) {
+    throw new Error(
+      "Le crédit gratuit mensuel des fournisseurs vidéo Hugging Face (Inference Providers) est épuisé pour ce compte. Rechargez quelques crédits sur huggingface.co/settings/billing ou utilisez un compte avec crédits Inference actifs."
+    );
+  }
+
+  throw new Error(
+    `Impossible de générer la vidéo pour le moment (${errors[0] || "fournisseur vidéo indisponible"}). Veuillez réessayer dans quelques instants.`
+  );
+}
+
+app.post("/api/video/generate", async (req, res) => {
+  const rawPrompt = String(req.body?.prompt || "").trim().slice(0, 1000);
+  if (!rawPrompt) {
+    return res.status(400).json({ error: "La description de la vidéo est requise." });
+  }
+
+  const controller = new AbortController();
+  res.on("close", () => {
+    if (!res.writableEnded) {
+      controller.abort();
+    }
+  });
+
+  try {
+    const videoEntry = await generateMp4VideoBuffer(rawPrompt, controller.signal);
+    const videoId = `vid_${Date.now()}_${crypto.randomBytes(4).toString("hex")}`;
+    saveVideoToCache(videoId, videoEntry);
+
+    return res.json({
+      videoId,
+      videoUrl: `/api/video/render/${videoId}.mp4?prompt=${encodeURIComponent(rawPrompt.slice(0, 400))}`,
+      mimeType: videoEntry.mimeType,
+      bytes: videoEntry.buffer.byteLength,
+    });
+  } catch (err: any) {
+    if (controller.signal.aborted) return;
+    return res.status(502).json({
+      error: String(err?.message || "Erreur lors de la génération vidéo."),
+    });
+  }
+});
+
+app.get("/api/video/render/:filename", async (req, res) => {
+  const filename = String(req.params.filename || "").trim();
+  const videoId = filename.replace(/\.mp4$/i, "");
+  if (!videoId || !/^[a-zA-Z0-9_-]{6,64}$/.test(videoId)) {
+    return res.status(400).json({ error: "Identifiant vidéo invalide." });
+  }
+
+  let entry = generatedVideosCache.get(videoId);
+
+  if (!entry) {
+    const fallbackPrompt = String(req.query.prompt || "").trim();
+    if (!fallbackPrompt) {
+      return res.status(404).json({ error: "Vidéo expirée ou introuvable. Cliquez sur Régénérer." });
+    }
+
+    try {
+      let job = inFlightVideoJobs.get(videoId);
+      if (!job) {
+        job = generateMp4VideoBuffer(fallbackPrompt).then((resEntry) => {
+          saveVideoToCache(videoId, resEntry);
+          return resEntry;
+        });
+        inFlightVideoJobs.set(videoId, job);
+        job.finally(() => inFlightVideoJobs.delete(videoId));
+      }
+      entry = await job;
+    } catch (err: any) {
+      return res.status(503).json({
+        error: String(err?.message || "Impossible de recharger la vidéo."),
+      });
+    }
+  }
+
+  const { buffer, mimeType } = entry;
+  const total = buffer.byteLength;
+  const range = req.headers.range;
+
+  res.setHeader("Accept-Ranges", "bytes");
+  res.setHeader("Content-Type", mimeType);
+  res.setHeader("Cache-Control", "public, max-age=86400");
+
+  if (range) {
+    const match = /^bytes=(\d*)-(\d*)$/.exec(range);
+    if (!match) {
+      return res.status(416).set("Content-Range", `bytes */${total}`).end();
+    }
+    const start = match[1] ? parseInt(match[1], 10) : 0;
+    const end = match[2] ? Math.min(parseInt(match[2], 10), total - 1) : total - 1;
+    if (start >= total || start > end) {
+      return res.status(416).set("Content-Range", `bytes */${total}`).end();
+    }
+    const chunkSize = end - start + 1;
+    res.status(206);
+    res.setHeader("Content-Range", `bytes ${start}-${end}/${total}`);
+    res.setHeader("Content-Length", chunkSize);
+    return res.send(buffer.subarray(start, end + 1));
+  }
+
+  res.setHeader("Content-Length", total);
+  return res.status(200).send(buffer);
 });
 
 function extractInnerErrorDetail(errMsg: string): string {

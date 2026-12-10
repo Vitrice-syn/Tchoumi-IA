@@ -259,6 +259,7 @@ export const MessageItem: React.FC<MessageItemProps> = ({
     (trimmedContent.startsWith('http') && (trimmedContent.includes('pollinations.ai') || Boolean(trimmedContent.match(/\.(jpeg|jpg|gif|png|webp)($|\?)/i))));
 
   const isVideoContent = trimmedContent.startsWith('data:video') ||
+    trimmedContent.startsWith('/api/video/') ||
     (trimmedContent.startsWith('http') && Boolean(trimmedContent.match(/\.(mp4|webm|mov)($|\?)/i)));
 
   const isErrorMessage = isAssistant && (
@@ -518,20 +519,41 @@ export const MessageItem: React.FC<MessageItemProps> = ({
               {!mediaLoaded && !mediaError && (
                 <MediaGenerationLoader type="video" className="border-0 rounded-none shadow-none" />
               )}
-              <video
-                src={trimmedContent}
-                controls
-                autoPlay
-                loop
-                playsInline
-                onLoadedData={() => setMediaLoaded(true)}
-                onError={() => setMediaError(true)}
-                className={cn(
-                  "w-full h-auto max-h-[500px] transition-opacity duration-500",
-                  mediaLoaded ? "opacity-100" : "opacity-0 absolute inset-0 pointer-events-none"
-                )}
-              />
-              {mediaLoaded && (
+              {mediaError ? (
+                <div className="p-6 flex flex-col items-center justify-center text-center gap-3 aspect-video bg-[#070912]">
+                  <AlertCircle size={24} className="text-red-400" />
+                  <p className="text-xs text-gray-300">
+                    {language === 'en'
+                      ? 'Could not load the generated video. Please try again.'
+                      : 'Impossible de charger la vidéo générée. Veuillez réessayer.'}
+                  </p>
+                  {onRetry && (
+                    <button
+                      type="button"
+                      onClick={() => onRetry(message.id)}
+                      className="px-3.5 py-1.5 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl text-xs font-semibold cursor-pointer flex items-center gap-1.5"
+                    >
+                      <RefreshCw size={13} />
+                      <span>{thinkingLabels.regenerate}</span>
+                    </button>
+                  )}
+                </div>
+              ) : (
+                <video
+                  src={trimmedContent}
+                  controls
+                  autoPlay
+                  loop
+                  playsInline
+                  onLoadedData={() => setMediaLoaded(true)}
+                  onError={() => setMediaError(true)}
+                  className={cn(
+                    "w-full h-auto max-h-[500px] transition-opacity duration-500",
+                    mediaLoaded ? "opacity-100" : "opacity-0 absolute inset-0 pointer-events-none"
+                  )}
+                />
+              )}
+              {mediaLoaded && !mediaError && (
                 <div className="p-3 bg-[#0c0d14] border-t border-white/10 flex items-center justify-between">
                   <span className="text-xs font-semibold text-white flex items-center gap-1.5">
                     <Video size={14} className="text-indigo-400" />

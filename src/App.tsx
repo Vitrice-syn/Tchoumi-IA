@@ -4,7 +4,7 @@ import { ChatArea } from './components/ChatArea';
 import { LoadingScreen } from './components/LoadingScreen';
 import { LiveVoiceModal, VoiceTranscriptTurn } from './components/LiveVoiceModal';
 import { Chat, Message, AppSettings, User, Attachment, UserPlan, ActiveSubscriptionProof } from './types';
-import { callGeminiStream, generateImage, formatFriendlyErrorMessage } from './lib/ai';
+import { callGeminiStream, generateImage, generateVideo, formatFriendlyErrorMessage } from './lib/ai';
 import { TCHOUMI_MODELS, PLAN_RANK, getModelById, getPlanById, hasPlanAccess } from './lib/models';
 import {
   DailyUsage,
@@ -708,23 +708,25 @@ export default function App() {
     // Detect direct media generation intents BEFORE setting loading so the right loader renders on frame 1
     const trimmedPrompt = content.trim();
     const normalizedPrompt = trimmedPrompt.replace(/[\u2018\u2019]/g, "'");
+    const isQuestionAboutMedia = /^(comment\s+(g[eéèê]n[eéèê]r|cr[eéèê]|fai)|pourquoi|explique|qu'est-ce|c'est quoi|tutoriel)/i.test(normalizedPrompt);
     const isDirectVideoRequest =
-      /(g[eéèê]n[eéèê]r|cr[eéèê]|fai[st]|faire|produi|r[eé]alis|generat|creat|make|anim).*(vid[eé]o|clip|film|reel|animation)/i.test(normalizedPrompt) ||
-      /^(une?\s+)?(vid[eé]o|clip)\s+(de|d'|du|sur|pour|about|of)/i.test(normalizedPrompt) ||
-      normalizedPrompt.toLowerCase().startsWith('/video');
+      !isQuestionAboutMedia && (
+        /(g[eéèê]n[eéèê]r|cr[eéèê]|fai[st]|faire|produi|r[eé]alis|generat|creat|make|anim).*(vid[eé]o|clip|film|reel|animation)/i.test(normalizedPrompt) ||
+        /^(une?\s+)?(vid[eé]o|clip)\s+(de|d'|du|sur|pour|about|of)/i.test(normalizedPrompt) ||
+        normalizedPrompt.toLowerCase().startsWith('/video')
+      );
 
     const effectivePlan: UserPlan = settings.plan || 'free';
     const hasProVideoAccess = hasPlanAccess(effectivePlan, 'pro');
 
     const hasImageAttachment = attachments && attachments.some(a => a.mimeType?.startsWith('image/') || a.type?.startsWith('image/'));
     const isCreatorPhotoQuery = /(tchoumi|vitrice|cr[eé]ateur|fondateur)/i.test(normalizedPrompt);
-    const isQuestionAboutImages = /^(comment\s+(g[eéèê]n[eéèê]r|cr[eéèê]|fai)|pourquoi|explique|qu'est-ce|c'est quoi|tutoriel)/i.test(normalizedPrompt);
 
     const isDirectImageRequest =
       !isDirectVideoRequest &&
       !hasImageAttachment &&
       !isCreatorPhotoQuery &&
-      !isQuestionAboutImages && (
+      !isQuestionAboutMedia && (
         normalizedPrompt.toLowerCase().startsWith('/image') ||
         normalizedPrompt.toLowerCase().startsWith('/imagine') ||
         /(g[eéèê]n[eéèê]r|cr[eéèê]|dessin|pein|illustr|fai[st]|faire|produi|r[eé]alis|rend|montr|donn|imagin|veux|souhait|draw|paint|generat|creat|make|design|show).*(image|dessin|illustration|visuel|portrait|photo|tableau d'art|peinture|picture|artwork|avatar|logo|affiche|poster|banni[eè]re|wallpaper|fond d'[eé]cran)/i.test(normalizedPrompt) ||
@@ -792,7 +794,7 @@ export default function App() {
         ...updatedMessages,
         {
           ...assistantMessage,
-          mediaGenerating: 'image',
+          mediaGenerating: isDirectVideoRequest ? 'video' : 'image',
           mediaProgress: pct,
         },
       ]);
@@ -809,6 +811,12 @@ export default function App() {
             : `🎬 **La génération de vidéo IA est réservée aux formules Pro et Ultra**\n\nVotre formule actuelle (**${effectivePlan.toUpperCase()}**) n'inclut pas encore la création de vidéo.\n\n- **Plan Pro (12 559 FCFA / mois)** : Débloque **Tchoumi Titan** & la Génération de Vidéo IA\n- **Plan Ultra (29 900 FCFA / mois)** : Débloque **Tchoumi Sovereign** & la Vidéo HD prioritaire\n\nValidez votre passage au **Plan Pro** dans la fenêtre qui vient de s'ouvrir (ou dans **Paramètres > Compte & Abonnement**) pour débloquer cette fonctionnalité.`;
         assistantMessage.content = responseContent;
         setRequestedUpgradePlan('pro');
+      } else if (isDirectVideoRequest && hasProVideoAccess) {
+        responseContent = await generateVideo(content, {
+          signal: abortControllerRef.current?.signal,
+          onProgress: updateMediaProgress,
+        });
+        assistantMessage.content = responseContent;
       } else if (isDirectImageRequest) {
         responseContent = await generateImage(content, {
           signal: abortControllerRef.current?.signal,
@@ -820,10 +828,8 @@ export default function App() {
         const safeModelId = hasPlanAccess(effectivePlan, selectedDef.requiredPlan)
           ? selectedDef.id
           : 'tchoumi-pulse';
-        const effectiveModelId = isDirectVideoRequest ? 'tchoumi-titan' : safeModelId;
-        const effectiveCustomInstructions = isDirectVideoRequest
-          ? `${settings.customInstructions || ''}\n\n[STUDIO VIDÉO PRO ACTIF] L'utilisateur dispose du Plan ${effectivePlan.toUpperCase()}. Produis un dossier complet de production vidéo prêt à tourner/générer : 1) Concept & direction artistique, 2) Découpage scène par scène (timecodes, mouvements de caméra, lumière, ambiance sonore/voix off), 3) Prompt vidéo haute précision optimisé prêt à copier pour le rendu vidéo.`
-          : settings.customInstructions;
+        const effectiveModelId = safeModelId;
+        const effectiveCustomInstructions = settings.customInstructions;
 
         // Gather real Google Workspace context if user linked Workspace
         let workspaceContextText: string | undefined;
