@@ -103,10 +103,17 @@ app.get("/api/config", (_req, res) => {
 const EPHEMERAL_PAYMENT_SECRET = crypto.randomBytes(32).toString("hex");
 const CHARIOW_API_BASE_URL = "https://api.chariow.com/v1";
 
+function normalizeChariowProductId(raw: string | undefined, fallback: string): string {
+  const val = (raw || "").trim();
+  if (!val) return fallback;
+  const match = val.match(/(prd_[a-zA-Z0-9]+)/);
+  return match ? match[1] : val;
+}
+
 const CHARIOW_PRODUCTS: Record<"plus" | "pro" | "ultra", string> = {
-  plus: (process.env.CHARIOW_PRODUCT_PLUS || "prd_lj51d34k").trim(),
-  pro: (process.env.CHARIOW_PRODUCT_PRO || "prd_d5y5tjlv").trim(),
-  ultra: (process.env.CHARIOW_PRODUCT_ULTRA || "prd_xfii2b4i").trim(),
+  plus: normalizeChariowProductId(process.env.CHARIOW_PRODUCT_PLUS, "prd_lj51d34k"),
+  pro: normalizeChariowProductId(process.env.CHARIOW_PRODUCT_PRO, "prd_d5y5tjlv"),
+  ultra: normalizeChariowProductId(process.env.CHARIOW_PRODUCT_ULTRA, "prd_xfii2b4i"),
 };
 
 const verifiedChariowSales = new Map<
