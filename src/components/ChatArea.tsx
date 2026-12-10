@@ -9,7 +9,7 @@ import {
   Table as TableIcon, Volume2, Sparkle, BarChart3, Activity,
   Brain, Link2, CheckCircle2, Sliders, ExternalLink, Radio,
   Layers, Eye, EyeOff, RefreshCw, FileSpreadsheet, Mail, MessageSquare,
-  Crown, Zap, ShieldCheck, Star, CreditCard
+  Crown, Zap, ShieldCheck, Star, CreditCard, Calendar
 } from 'lucide-react';
 import { Message, AppSettings, ModelProvider, Attachment, ConnectedApp, UserPlan, SubscriptionRequest, ActiveSubscriptionProof } from '../types';
 import { MessageItem } from './MessageItem';
@@ -56,6 +56,10 @@ interface ChatAreaProps {
   requestedUpgradePlan?: UserPlan | null;
   onClearRequestedUpgradePlan?: () => void;
   wasInterrupted?: boolean;
+  workspaceConnected?: boolean;
+  onOpenWorkspacePromo?: () => void;
+  onConnectWorkspace?: () => Promise<void>;
+  onDisconnectWorkspace?: () => void;
 }
 
 export const ChatArea: React.FC<ChatAreaProps> = ({
@@ -90,6 +94,10 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
   requestedUpgradePlan = null,
   onClearRequestedUpgradePlan,
   wasInterrupted = false,
+  workspaceConnected = false,
+  onOpenWorkspacePromo,
+  onConnectWorkspace,
+  onDisconnectWorkspace,
 }) => {
   const [input, setInput] = useState('');
   const [isListening, setIsListening] = useState(false);
@@ -242,6 +250,11 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
               paymentMethod: data?.paymentMethod,
               plan: data?.plan === 'plus' || data?.plan === 'ultra' ? data.plan : 'pro',
               priceLabel: data?.priceLabel,
+              amountFcfa: typeof data?.amountFcfa === 'number' ? data.amountFcfa : undefined,
+              chariowSaleId: data?.chariowSaleId,
+              chariowStatus: data?.chariowStatus,
+              saspaySessionId: data?.saspaySessionId,
+              saspayStatus: data?.saspayStatus,
               notes: data?.notes,
               status:
                 data?.status === 'approved' || data?.status === 'rejected'
@@ -1321,7 +1334,7 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
 
                     {/* Gmail */}
                     {(() => {
-                      const isConnected = !!settings.connectedApps?.gmail?.connected;
+                      const isConnected = workspaceConnected && !!settings.connectedApps?.gmail?.connected;
                       return (
                         <div className="p-5 bg-[#0c0d12] border border-white/10 rounded-2xl space-y-4">
                           <div className="flex items-center justify-between">
@@ -1348,39 +1361,11 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                             <button
                               onClick={() => {
                                 if (isConnected) {
-                                  const apps = settings.connectedApps || {};
-                                  onUpdateSettings({
-                                    ...settings,
-                                    connectedApps: {
-                                      ...apps,
-                                      gmail: {
-                                        ...apps.gmail,
-                                        id: 'gmail',
-                                        name: 'Gmail',
-                                        category: 'communication',
-                                        description: 'Extraction et rédaction d\'e-mails.',
-                                        connected: false,
-                                        status: 'inactive',
-                                      }
-                                    }
-                                  });
+                                  onDisconnectWorkspace?.();
+                                } else if (onOpenWorkspacePromo) {
+                                  onOpenWorkspacePromo();
                                 } else {
-                                  setConnectingApp({
-                                    id: 'gmail',
-                                    name: 'Gmail',
-                                    icon: Mail,
-                                    color: 'red',
-                                    category: 'communication',
-                                    defaultAccount: userEmail || 'utilisateur@gmail.com',
-                                    description: tSettings.apps.gmailDesc,
-                                    permissions: [
-                                      settings.language === 'en' ? 'Read selected emails & threads' : 'Lecture des e-mails et fils de discussion',
-                                      settings.language === 'en' ? 'Prepare automatic drafts & summaries' : 'Préparation de brouillons et résumés',
-                                      settings.language === 'en' ? 'Smart classification & alerts' : 'Classification intelligente des e-mails'
-                                    ]
-                                  });
-                                  setAppAccountInput(userEmail || '');
-                                  setAppApiKeyInput('');
+                                  void onConnectWorkspace?.();
                                 }
                               }}
                               className={cn(
@@ -1395,7 +1380,7 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                           </div>
                           {isConnected && (
                             <div className="pt-2 border-t border-white/5 flex flex-wrap gap-2 text-[11px] text-gray-400">
-                              <span className="bg-white/5 px-2.5 py-1 rounded-lg">{tSettings.apps.accountLabel}: {settings.connectedApps?.gmail?.account || userEmail || 'ronysite4@gmail.com'}</span>
+                              <span className="bg-white/5 px-2.5 py-1 rounded-lg">{tSettings.apps.accountLabel}: {settings.connectedApps?.gmail?.account || userEmail || 'gmail.com'}</span>
                               <span className="bg-white/5 px-2.5 py-1 rounded-lg">{tSettings.apps.gmailDrafts}</span>
                               <span className="bg-red-500/10 text-red-400 px-2.5 py-1 rounded-lg border border-red-500/20">{tSettings.apps.activeStatus}</span>
                             </div>
@@ -1404,9 +1389,66 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                       );
                     })()}
 
+                    {/* Google Calendar */}
+                    {(() => {
+                      const isConnected = workspaceConnected && !!settings.connectedApps?.googleCalendar?.connected;
+                      return (
+                        <div className="p-5 bg-[#0c0d12] border border-white/10 rounded-2xl space-y-4">
+                          <div className="flex items-center justify-between">
+                            <div className="flex items-center gap-3">
+                              <div className={cn("w-10 h-10 rounded-xl flex items-center justify-center", isConnected ? "bg-blue-500/20 text-blue-400" : "bg-white/5 text-gray-400")}>
+                                <Calendar size={20} />
+                              </div>
+                              <div>
+                                <div className="flex items-center gap-2">
+                                  <h4 className="text-white font-semibold text-sm">Google Calendar</h4>
+                                  {isConnected ? (
+                                    <span className="px-2 py-0.5 bg-blue-500/10 text-blue-400 text-[10px] font-bold rounded-full border border-blue-500/20 flex items-center gap-1">
+                                      <CheckCircle2 size={10} /> {tSettings.apps.connectedBadge}
+                                    </span>
+                                  ) : (
+                                    <span className="px-2 py-0.5 bg-white/5 text-gray-400 text-[10px] font-bold rounded-full border border-white/10">
+                                      {tSettings.apps.disconnectedBadge}
+                                    </span>
+                                  )}
+                                </div>
+                                <p className="text-xs text-gray-400">{tSettings.apps.calendarDesc}</p>
+                              </div>
+                            </div>
+                            <button
+                              onClick={() => {
+                                if (isConnected) {
+                                  onDisconnectWorkspace?.();
+                                } else if (onOpenWorkspacePromo) {
+                                  onOpenWorkspacePromo();
+                                } else {
+                                  void onConnectWorkspace?.();
+                                }
+                              }}
+                              className={cn(
+                                "px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all border shrink-0 cursor-pointer",
+                                isConnected
+                                  ? "bg-rose-500/10 text-rose-400 border-rose-500/20 hover:bg-rose-500/20"
+                                  : "bg-blue-600 hover:bg-blue-700 text-white border-blue-500 shadow-md shadow-blue-600/20"
+                              )}
+                            >
+                              {isConnected ? tSettings.apps.disconnectBtn : tSettings.apps.connectBtn}
+                            </button>
+                          </div>
+                          {isConnected && (
+                            <div className="pt-2 border-t border-white/5 flex flex-wrap gap-2 text-[11px] text-gray-400">
+                              <span className="bg-white/5 px-2.5 py-1 rounded-lg">{tSettings.apps.accountLabel}: {settings.connectedApps?.googleCalendar?.account || userEmail || 'calendar.google.com'}</span>
+                              <span className="bg-white/5 px-2.5 py-1 rounded-lg">{tSettings.apps.calendarEvents}</span>
+                              <span className="bg-blue-500/10 text-blue-400 px-2.5 py-1 rounded-lg border border-blue-500/20">{tSettings.apps.activeStatus}</span>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })()}
+
                     {/* Google Drive */}
                     {(() => {
-                      const isConnected = !!settings.connectedApps?.googleDrive?.connected;
+                      const isConnected = workspaceConnected && !!settings.connectedApps?.googleDrive?.connected;
                       return (
                         <div className="p-5 bg-[#0c0d12] border border-white/10 rounded-2xl space-y-4">
                           <div className="flex items-center justify-between">
@@ -1433,39 +1475,11 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                             <button
                               onClick={() => {
                                 if (isConnected) {
-                                  const apps = settings.connectedApps || {};
-                                  onUpdateSettings({
-                                    ...settings,
-                                    connectedApps: {
-                                      ...apps,
-                                      googleDrive: {
-                                        ...apps.googleDrive,
-                                        id: 'googleDrive',
-                                        name: 'Google Drive',
-                                        category: 'storage',
-                                        description: 'Indexation de documents et datasets.',
-                                        connected: false,
-                                        status: 'inactive',
-                                      }
-                                    }
-                                  });
+                                  onDisconnectWorkspace?.();
+                                } else if (onOpenWorkspacePromo) {
+                                  onOpenWorkspacePromo();
                                 } else {
-                                  setConnectingApp({
-                                    id: 'googleDrive',
-                                    name: 'Google Drive',
-                                    icon: Database,
-                                    color: 'amber',
-                                    category: 'storage',
-                                    defaultAccount: userEmail || 'utilisateur@gmail.com',
-                                    description: tSettings.apps.driveDesc,
-                                    permissions: [
-                                      settings.language === 'en' ? 'Read indexed documents (PDF, CSV, JSON)' : 'Lecture des documents indexés (PDF, CSV, JSON)',
-                                      settings.language === 'en' ? 'Direct dataset parsing & embeddings' : 'Indexation et analyse de jeux de données',
-                                      settings.language === 'en' ? 'Auto-backup generated charts and summaries' : 'Sauvegarde automatique des graphiques et résumés'
-                                    ]
-                                  });
-                                  setAppAccountInput(userEmail || '');
-                                  setAppApiKeyInput('');
+                                  void onConnectWorkspace?.();
                                 }
                               }}
                               className={cn(
@@ -1480,7 +1494,7 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                           </div>
                           {isConnected && (
                             <div className="pt-2 border-t border-white/5 flex flex-wrap gap-2 text-[11px] text-gray-400">
-                              <span className="bg-white/5 px-2.5 py-1 rounded-lg">{tSettings.apps.accountLabel}: {settings.connectedApps?.googleDrive?.account || userEmail || 'drive.google.com/auth'}</span>
+                              <span className="bg-white/5 px-2.5 py-1 rounded-lg">{tSettings.apps.accountLabel}: {settings.connectedApps?.googleDrive?.account || userEmail || 'drive.google.com'}</span>
                               <span className="bg-amber-500/10 text-amber-400 px-2.5 py-1 rounded-lg border border-amber-500/20">{tSettings.apps.activeStatus}</span>
                             </div>
                           )}
@@ -2221,7 +2235,7 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
         </div>
       ) : (
         <>
-          {/* Bannière de confirmation ou statut SasPay */}
+          {/* Bannière de confirmation ou statut de paiement Chariow */}
           <AnimatePresence>
             {paymentBanner && (
               <motion.div
@@ -2251,7 +2265,8 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
           {/* Messages */}
           <div className="flex-1 min-w-0 w-full overflow-y-auto overflow-x-hidden scrollbar-thin scrollbar-thumb-white/10 scrollbar-track-transparent">
         {messages.length === 0 ? (
-          <div className="min-h-full flex flex-col items-center justify-center text-center px-4 py-8 sm:py-12 max-w-3xl mx-auto w-full">
+          <div className="min-h-full flex flex-col items-center text-center px-4 py-6 sm:py-10 max-w-3xl mx-auto w-full">
+            <div className="my-auto w-full flex flex-col items-center">
             <motion.div
               initial={{ scale: 0.9, opacity: 0 }}
               animate={{ scale: 1, opacity: 1 }}
@@ -2274,19 +2289,36 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
             </motion.div>
 
             <div className="space-y-2.5 max-w-xl mx-auto mb-8">
-              <p className="text-xs font-medium tracking-wide text-indigo-300/90">
-                {AI_NAME}
-              </p>
-              <h1 className="text-2xl sm:text-4xl font-semibold text-white tracking-tight text-balance">
-                {settings.language === 'en'
-                  ? "How can I help you today?"
-                  : "Comment puis-je vous aider aujourd'hui ?"}
-              </h1>
-              <p className="text-gray-400 text-xs sm:text-sm leading-relaxed">
-                {settings.language === 'en'
-                  ? "Next-Generation African AI · Created by Tchoumi Chilic Vitrice"
-                  : "Intelligence Artificielle Africaine · Créée par Tchoumi Chilic Vitrice"}
-              </p>
+              {isLoggedIn ? (
+                <>
+                  <h1 className="text-2xl sm:text-4xl font-semibold text-white tracking-tight text-balance">
+                    {settings.language === 'en'
+                      ? `Welcome ${userDisplayName?.trim() || userEmail?.split('@')[0] || 'back'} to Tchoumi AI`
+                      : `Bienvenue ${userDisplayName?.trim() || userEmail?.split('@')[0] || 'sur Tchoumi IA'}${userDisplayName?.trim() || userEmail?.split('@')[0] ? ' sur Tchoumi IA' : ''}`}
+                  </h1>
+                  <p className="text-gray-400 text-xs sm:text-sm leading-relaxed">
+                    {settings.language === 'en'
+                      ? "How can I help you today?"
+                      : "Comment puis-je vous aider aujourd'hui ?"}
+                  </p>
+                </>
+              ) : (
+                <>
+                  <p className="text-xs font-medium tracking-wide text-indigo-300/90">
+                    {AI_NAME}
+                  </p>
+                  <h1 className="text-2xl sm:text-4xl font-semibold text-white tracking-tight text-balance">
+                    {settings.language === 'en'
+                      ? "How can I help you today?"
+                      : "Comment puis-je vous aider aujourd'hui ?"}
+                  </h1>
+                  <p className="text-gray-400 text-xs sm:text-sm leading-relaxed">
+                    {settings.language === 'en'
+                      ? "Next-Generation African AI · Created by Tchoumi Chilic Vitrice"
+                      : "Intelligence Artificielle Africaine · Créée par Tchoumi Chilic Vitrice"}
+                  </p>
+                </>
+              )}
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 max-w-2xl w-full">
@@ -2309,6 +2341,95 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                   <div className="text-xs text-gray-400 mt-1.5 line-clamp-2 leading-relaxed">{suggestion.desc}</div>
                 </button>
               ))}
+            </div>
+
+            {/* Google Workspace Quick-Info Bar when logged in */}
+            {isLoggedIn && (
+              <div className="mt-5 w-full max-w-2xl">
+                {workspaceConnected ? (
+                  <div className="p-3.5 rounded-2xl bg-[#141824] border border-blue-500/25 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 text-left">
+                    <div className="flex items-center gap-2 text-xs text-blue-200 font-medium">
+                      <CheckCircle2 size={14} className="text-emerald-400 shrink-0" />
+                      <span>
+                        {settings.language === 'en'
+                          ? 'Google Workspace active (Gmail · Calendar · Drive)'
+                          : 'Google Workspace actif (Gmail · Calendar · Drive)'}
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onSendMessage(
+                            settings.language === 'en'
+                              ? 'Find my upcoming flights, orders, and important emails in Gmail.'
+                              : 'Retrouve mes prochains vols, commandes et e-mails importants dans Gmail.'
+                          )
+                        }
+                        className="px-3 py-1.5 rounded-xl bg-white/5 hover:bg-white/10 text-xs text-gray-200 border border-white/10 transition-colors cursor-pointer"
+                      >
+                        {settings.language === 'en' ? 'Flights & Orders' : 'Vols & Commandes'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onSendMessage(
+                            settings.language === 'en'
+                              ? 'What are my upcoming events in Google Calendar?'
+                              : 'Quels sont mes prochains événements sur Google Calendar ?'
+                          )
+                        }
+                        className="px-3 py-1.5 rounded-xl bg-white/5 hover:bg-white/10 text-xs text-gray-200 border border-white/10 transition-colors cursor-pointer"
+                      >
+                        {settings.language === 'en' ? 'My Calendar' : 'Mon Agenda'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onSendMessage(
+                            settings.language === 'en'
+                              ? 'Show my recent files and photos in Google Drive.'
+                              : 'Affiche mes fichiers et photos récents sur Google Drive.'
+                          )
+                        }
+                        className="px-3 py-1.5 rounded-xl bg-white/5 hover:bg-white/10 text-xs text-gray-200 border border-white/10 transition-colors cursor-pointer"
+                      >
+                        {settings.language === 'en' ? 'Drive & Photos' : 'Drive & Photos'}
+                      </button>
+                    </div>
+                  </div>
+                ) : onOpenWorkspacePromo ? (
+                  <button
+                    type="button"
+                    onClick={onOpenWorkspacePromo}
+                    className="w-full p-3.5 rounded-2xl bg-[#141824] hover:bg-[#192030] border border-blue-500/25 hover:border-blue-400/45 transition-all flex items-center justify-between gap-3 text-left cursor-pointer group"
+                  >
+                    <div className="flex items-center gap-3 min-w-0">
+                      <div className="flex items-center -space-x-1.5 shrink-0">
+                        <span className="w-7 h-7 rounded-lg bg-white flex items-center justify-center shadow text-[11px] font-black text-red-500">M</span>
+                        <span className="w-7 h-7 rounded-lg bg-white flex items-center justify-center shadow text-[10px] font-black text-blue-600">31</span>
+                        <span className="w-7 h-7 rounded-lg bg-white flex items-center justify-center shadow text-[11px] font-black text-amber-500">D</span>
+                      </div>
+                      <div className="min-w-0">
+                        <div className="text-xs sm:text-sm font-semibold text-white truncate">
+                          {settings.language === 'en'
+                            ? 'Get quick info from Gmail, Calendar & Photos'
+                            : 'Infos rapides depuis Gmail, Calendar & Photos'}
+                        </div>
+                        <div className="text-[11px] text-gray-400 truncate">
+                          {settings.language === 'en'
+                            ? 'Find events, flights, orders, and files across your Google apps'
+                            : 'Retrouvez vos événements, vols, commandes et fichiers Google'}
+                        </div>
+                      </div>
+                    </div>
+                    <span className="px-3 py-1.5 rounded-full bg-[#2b5be0] group-hover:bg-[#3a6bf2] text-white text-xs font-semibold shrink-0 transition-colors">
+                      {settings.language === 'en' ? 'Try it' : 'Essayer'}
+                    </span>
+                  </button>
+                ) : null}
+              </div>
+            )}
             </div>
           </div>
         ) : (
@@ -2580,8 +2701,8 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                 <span className="text-gray-400">
                   {effectivePlan === 'free'
                     ? (settings.language === 'en'
-                        ? `Free: ${dailyUsage?.messagesCount ?? 0}/15 msgs · ${dailyUsage?.imagesCount ?? 0}/2 images`
-                        : `Gratuit : ${dailyUsage?.messagesCount ?? 0}/15 msg · ${dailyUsage?.imagesCount ?? 0}/2 images`)
+                        ? `Free: ${dailyUsage?.imagesCount ?? 0}/8 images/day`
+                        : `Gratuit : ${dailyUsage?.imagesCount ?? 0}/8 images/j`)
                     : (settings.language === 'en'
                         ? `Plus: ${dailyUsage?.imagesCount ?? 0}/15 images/day`
                         : `Plus : ${dailyUsage?.imagesCount ?? 0}/15 images/j`)}

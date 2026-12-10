@@ -2,15 +2,15 @@ import { auth } from "../firebase";
 import { ActiveSubscriptionProof, UserPlan } from "../types";
 import { PLAN_LIMITS } from "./models";
 
-export interface SasPayConfig {
+export interface ChariowConfig {
   enabled: boolean;
-  mode: "sandbox" | "live";
   currency: string;
+  storeProductsConfigured?: boolean;
 }
 
-export interface PendingSasPayCheckout {
+export interface PendingChariowCheckout {
   checkoutToken: string;
-  sessionId: string;
+  saleId: string;
   requestId: string;
   plan: "plus" | "pro" | "ultra";
   email: string;
@@ -20,7 +20,7 @@ export interface PendingSasPayCheckout {
   createdAt: number;
 }
 
-const PENDING_SASPAY_KEY = "tchoumi_pending_saspay";
+const PENDING_CHARIOW_KEY = "tchoumi_pending_chariow";
 const PROOF_STORAGE_PREFIX = "tchoumi_sub_proof_";
 const DAILY_USAGE_PREFIX = "tchoumi_daily_usage_";
 
@@ -36,30 +36,31 @@ async function getAuthHeaders(): Promise<Record<string, string>> {
   };
 }
 
-export async function fetchSasPayConfig(): Promise<SasPayConfig> {
+export async function fetchChariowConfig(): Promise<ChariowConfig> {
   try {
-    const resp = await fetch("/api/payments/saspay/config");
+    const resp = await fetch("/api/payments/chariow/config");
     if (!resp.ok) {
-      return { enabled: false, mode: "live", currency: "XAF" };
+      return { enabled: false, currency: "XAF" };
     }
-    return (await resp.json()) as SasPayConfig;
+    return (await resp.json()) as ChariowConfig;
   } catch {
-    return { enabled: false, mode: "live", currency: "XAF" };
+    return { enabled: false, currency: "XAF" };
   }
 }
 
-export async function createSasPayCheckout(params: {
+export async function createChariowCheckout(params: {
   plan: "plus" | "pro" | "ultra";
   fullName: string;
   phone: string;
 }): Promise<{
-  checkoutUrl: string;
-  sessionId: string;
+  immediateCompleted?: boolean;
+  checkoutUrl?: string;
+  saleId: string;
   requestId: string;
-  checkoutToken: string;
+  checkoutToken?: string;
   amountFcfa: number;
   currency: string;
-  mode: "sandbox" | "live";
+  subscriptionProof?: ActiveSubscriptionProof;
 }> {
   const headers = await getAuthHeaders();
   const returnOrigin =
@@ -67,7 +68,7 @@ export async function createSasPayCheckout(params: {
       ? window.location.origin
       : "https://tchoumi-ia.com";
 
-  const resp = await fetch("/api/payments/saspay/create-checkout", {
+  const resp = await fetch("/api/payments/chariow/create-checkout", {
     method: "POST",
     headers,
     body: JSON.stringify({
@@ -79,29 +80,35 @@ export async function createSasPayCheckout(params: {
   const data = await resp.json().catch(() => ({}));
   if (!resp.ok) {
     throw new Error(
-      String(data?.error || "Impossible d'initialiser la session de paiement SasPay.")
+      String(data?.error || "Impossible d'initialiser la session de paiement Chariow.")
     );
   }
   return data;
 }
 
-export async function verifySasPayCheckout(checkoutToken: string): Promise<{
+export async function verifyChariowCheckout(
+  checkoutToken: string,
+  saleId?: string | null
+): Promise<{
   verified: boolean;
   status?: string;
   requestId?: string;
-  sessionId?: string;
+  saleId?: string;
   subscriptionProof?: ActiveSubscriptionProof;
 }> {
   const headers = await getAuthHeaders();
-  const resp = await fetch("/api/payments/saspay/verify", {
+  const resp = await fetch("/api/payments/chariow/verify", {
     method: "POST",
     headers,
-    body: JSON.stringify({ checkoutToken }),
+    body: JSON.stringify({
+      checkoutToken,
+      ...(saleId ? { saleId } : {}),
+    }),
   });
 
   const data = await resp.json().catch(() => ({}));
   if (!resp.ok) {
-    throw new Error(String(data?.error || "Impossible de vérifier le paiement SasPay."));
+    throw new Error(String(data?.error || "Impossible de vérifier le paiement Chariow."));
   }
   return data;
 }
@@ -111,7 +118,7 @@ export async function validateStoredSubscriptionProof(
 ): Promise<{ valid: boolean; plan?: "plus" | "pro" | "ultra"; expiresAt?: number }> {
   try {
     const headers = await getAuthHeaders();
-    const resp = await fetch("/api/payments/saspay/validate-proof", {
+    const resp = await fetch("/api/payments/chariow/validate-proof", {
       method: "POST",
       headers,
       body: JSON.stringify({ token }),
@@ -127,27 +134,27 @@ export async function validateStoredSubscriptionProof(
   }
 }
 
-export function savePendingSasPayCheckout(pending: PendingSasPayCheckout) {
+export function savePendingChariowCheckout(pending: PendingChariowCheckout) {
   try {
-    localStorage.setItem(PENDING_SASPAY_KEY, JSON.stringify(pending));
+    localStorage.setItem(PENDING_CHARIOW_KEY, JSON.stringify(pending));
   } catch {
     // ignore storage errors
   }
 }
 
-export function getPendingSasPayCheckout(): PendingSasPayCheckout | null {
+export function getPendingChariowCheckout(): PendingChariowCheckout | null {
   try {
-    const raw = localStorage.getItem(PENDING_SASPAY_KEY);
+    const raw = localStorage.getItem(PENDING_CHARIOW_KEY);
     if (!raw) return null;
-    return JSON.parse(raw) as PendingSasPayCheckout;
+    return JSON.parse(raw) as PendingChariowCheckout;
   } catch {
     return null;
   }
 }
 
-export function clearPendingSasPayCheckout() {
+export function clearPendingChariowCheckout() {
   try {
-    localStorage.removeItem(PENDING_SASPAY_KEY);
+    localStorage.removeItem(PENDING_CHARIOW_KEY);
   } catch {
     // ignore
   }

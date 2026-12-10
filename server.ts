@@ -98,42 +98,40 @@ app.get("/api/config", (_req, res) => {
 });
 
 // ==========================================
-// SASPAY PAYMENT GATEWAY INTEGRATION (api.saspay.me)
+// CHARIOW PAYMENT GATEWAY INTEGRATION (api.chariow.com/v1)
 // ==========================================
 const EPHEMERAL_PAYMENT_SECRET = crypto.randomBytes(32).toString("hex");
-const verifiedSasPaySessions = new Map<
+const CHARIOW_API_BASE_URL = "https://api.chariow.com/v1";
+
+const CHARIOW_PRODUCTS: Record<"plus" | "pro" | "ultra", string> = {
+  plus: (process.env.CHARIOW_PRODUCT_PLUS || "prd_lj51d34k").trim(),
+  pro: (process.env.CHARIOW_PRODUCT_PRO || "prd_d5y5tjlv").trim(),
+  ultra: (process.env.CHARIOW_PRODUCT_ULTRA || "prd_xfii2b4i").trim(),
+};
+
+const verifiedChariowSales = new Map<
   string,
-  { status: string; amount?: string; currency?: string; email?: string; receivedAt: number }
+  { status: string; productId?: string; email?: string; receivedAt: number }
 >();
 
-function getSasPayConfig() {
-  const secretKey = (process.env.SASPAY_SECRET_KEY || "")
+function getChariowConfig() {
+  const apiKey = (process.env.CHARIOW_API_KEY || "")
     .trim()
     .replace(/^["']|["']$/g, "");
-  const webhookSecret = (process.env.SASPAY_WEBHOOK_SECRET || "")
+  const webhookSecret = (process.env.CHARIOW_WEBHOOK_SECRET || "")
     .trim()
     .replace(/^["']|["']$/g, "");
-  const isSandbox = secretKey.startsWith("sk_test_");
-  const envBase = (process.env.SASPAY_API_BASE_URL || "")
-    .trim()
-    .replace(/\/+$/, "");
-  const baseUrl = envBase
-    ? envBase
-    : isSandbox
-      ? "https://sandbox-api.saspay.me/api/v1"
-      : "https://api.saspay.me/api/v1";
   return {
-    secretKey,
+    apiKey,
     webhookSecret,
-    isSandbox,
-    baseUrl,
-    enabled: Boolean(secretKey),
+    baseUrl: CHARIOW_API_BASE_URL,
+    enabled: Boolean(apiKey),
   };
 }
 
 function getPaymentSigningSecret(): string {
-  const { webhookSecret, secretKey } = getSasPayConfig();
-  return webhookSecret || secretKey || EPHEMERAL_PAYMENT_SECRET;
+  const { webhookSecret, apiKey } = getChariowConfig();
+  return webhookSecret || apiKey || EPHEMERAL_PAYMENT_SECRET;
 }
 
 function signHmacToken(payload: Record<string, unknown>): string {
@@ -203,21 +201,75 @@ function normalizeReturnOrigin(rawOrigin: unknown): string {
   }
 }
 
-function isSasPayPaidStatus(status: unknown): boolean {
-  const s = String(status || "").toUpperCase().trim();
-  return s === "PAID" || s === "SUCCESS" || s === "SUCCEEDED" || s === "COMPLETED";
+function parsePhoneForChariow(rawPhone: string): { number: string; country_code: string } {
+  const trimmed = rawPhone.trim();
+  const knownCodes = [
+    "+237", "+225", "+221", "+229", "+228", "+241", "+242", "+243",
+    "+226", "+223", "+227", "+224", "+235", "+236", "+212", "+213",
+    "+216", "+33", "+32", "+41", "+44", "+1",
+  ];
+  const compact = trimmed.replace(/[\s\-().]/g, "");
+  const normalizedPlus = compact.startsWith("00") ? `+${compact.slice(2)}` : compact;
+
+  for (const code of knownCodes) {
+    if (normalizedPlus.startsWith(code)) {
+      const rest = normalizedPlus.slice(code.length).replace(/[^\d]/g, "");
+      if (rest.length >= 6) {
+        return { country_code: code, number: rest };
+      }
+    }
+  }
+
+  const digitsOnly = normalizedPlus.replace(/[^\d]/g, "");
+  if (digitsOnly.startsWith("237") && digitsOnly.length >= 12) {
+    return { country_code: "+237", number: digitsOnly.slice(3) };
+  }
+  return { country_code: "+237", number: digitsOnly };
 }
 
-app.get("/api/payments/saspay/config", (_req, res) => {
-  const cfg = getSasPayConfig();
+function isChariowPaidStatus(status: unknown): boolean {
+  const s = String(status || "").toLowerCase().trim();
+  return s === "completed" || s === "paid" || s === "succeeded" || s === "success" || s === "settled";
+}
+
+function issueSubscriptionProofPayload(params: {
+  uid: string;
+  email: string;
+  plan: "plus" | "pro" | "ultra";
+  sessionId: string;
+  amountFcfa: number;
+}) {
+  const now = Date.now();
+  const expiresAt = now + 31 * 24 * 60 * 60 * 1000;
+  const proofPayload = {
+    uid: params.uid,
+    email: params.email,
+    plan: params.plan,
+    sessionId: params.sessionId,
+    amountFcfa: params.amountFcfa,
+    currency: "XAF",
+    activatedAt: now,
+    expiresAt,
+  };
+  const proofToken = signHmacToken(proofPayload);
+  return {
+    token: proofToken,
+    ...proofPayload,
+  };
+}
+
+app.get("/api/payments/chariow/config", (_req, res) => {
+  const cfg = getChariowConfig();
   res.json({
     enabled: cfg.enabled,
-    mode: cfg.isSandbox ? "sandbox" : "live",
     currency: "XAF",
+    storeProductsConfigured: Boolean(
+      CHARIOW_PRODUCTS.plus && CHARIOW_PRODUCTS.pro && CHARIOW_PRODUCTS.ultra
+    ),
   });
 });
 
-app.post("/api/payments/saspay/create-checkout", async (req, res) => {
+app.post("/api/payments/chariow/create-checkout", async (req, res) => {
   const authUser = await verifyFirebaseBearer(req);
   if (!authUser) {
     return res.status(401).json({
@@ -225,11 +277,11 @@ app.post("/api/payments/saspay/create-checkout", async (req, res) => {
     });
   }
 
-  const cfg = getSasPayConfig();
+  const cfg = getChariowConfig();
   if (!cfg.enabled) {
     return res.status(503).json({
       error:
-        "La passerelle SasPay n'est pas encore configurée sur le serveur (variable SASPAY_SECRET_KEY manquante).",
+        "Chariow n'est pas encore configuré sur le serveur (variable CHARIOW_API_KEY manquante).",
     });
   }
 
@@ -239,8 +291,9 @@ app.post("/api/payments/saspay/create-checkout", async (req, res) => {
   }
 
   const planDef = TCHOUMI_PLANS.find((p) => p.id === plan);
-  if (!planDef || planDef.priceFcfa <= 0) {
-    return res.status(400).json({ error: "Tarif introuvable pour cette formule." });
+  const productId = CHARIOW_PRODUCTS[plan];
+  if (!planDef || planDef.priceFcfa <= 0 || !productId) {
+    return res.status(400).json({ error: "Produit Chariow introuvable pour cette formule." });
   }
 
   const cleanName = typeof fullName === "string" ? fullName.trim().slice(0, 120) : "";
@@ -252,68 +305,93 @@ app.post("/api/payments/saspay/create-checkout", async (req, res) => {
     return res.status(400).json({ error: "Veuillez saisir un numéro de téléphone valide." });
   }
 
+  const nameParts = cleanName.split(/\s+/).filter(Boolean);
+  const firstName = nameParts[0] || "Client";
+  const lastName = nameParts.slice(1).join(" ") || firstName;
+  const parsedPhone = parsePhoneForChariow(cleanPhone);
+
   const requestId = `req_${Date.now()}_${crypto.randomBytes(4).toString("hex")}`;
   const origin = normalizeReturnOrigin(returnOrigin);
-  const returnUrl = `${origin}/?saspay_return=1&ref=${encodeURIComponent(requestId)}`;
+  const redirectUrl = `${origin}/?chariow_return=1&ref=${encodeURIComponent(requestId)}&sale={sale_id}`;
 
   try {
-    const saspayResp = await fetch(`${cfg.baseUrl}/checkout-sessions/`, {
+    const chariowResp = await fetch(`${cfg.baseUrl}/checkout`, {
       method: "POST",
       headers: {
-        Authorization: `Bearer ${cfg.secretKey}`,
+        Authorization: `Bearer ${cfg.apiKey}`,
         "Content-Type": "application/json",
         Accept: "application/json",
       },
       body: JSON.stringify({
-        amount: planDef.priceFcfa.toFixed(2),
-        currency: "XAF",
-        description: `Tchoumi IA - ${planDef.name} (1 mois) · ${authUser.email}`,
-        return_url: returnUrl,
-        customer_email: authUser.email,
-        customer_name: cleanName,
-        metadata: {
-          request_id: requestId,
-          uid: authUser.uid,
-          email: authUser.email,
-          plan,
-          phone: cleanPhone,
-        },
+        product_id: productId,
+        email: authUser.email,
+        first_name: firstName,
+        last_name: lastName,
+        phone: parsedPhone,
+        redirect_url: redirectUrl,
       }),
     });
 
-    const jsonBody = (await saspayResp.json().catch(() => ({}))) as Record<string, any>;
-    const data = (jsonBody?.data && typeof jsonBody.data === "object" ? jsonBody.data : jsonBody) as Record<
-      string,
-      any
-    >;
+    const jsonBody = (await chariowResp.json().catch(() => ({}))) as Record<string, any>;
+    const data = (
+      jsonBody?.data && typeof jsonBody.data === "object" ? jsonBody.data : jsonBody
+    ) as Record<string, any>;
 
-    if (!saspayResp.ok || !data?.checkout_url) {
-      const apiMsg =
-        jsonBody?.message ||
-        jsonBody?.error ||
-        jsonBody?.detail ||
-        `SasPay HTTP ${saspayResp.status}`;
-      console.warn("[SasPay] create-checkout failed:", saspayResp.status, jsonBody);
-      return res.status(502).json({
-        error: `Impossible d'initialiser le paiement SasPay (${String(apiMsg)}).`,
+    const step = String(data?.step || "").toLowerCase();
+    const saleId = String(
+      data?.purchase?.id || data?.sale?.id || data?.id || ""
+    ).trim();
+
+    if (chariowResp.ok && step === "completed" && saleId) {
+      const subscriptionProof = issueSubscriptionProofPayload({
+        uid: authUser.uid,
+        email: authUser.email,
+        plan,
+        sessionId: saleId,
+        amountFcfa: planDef.priceFcfa,
+      });
+      return res.json({
+        immediateCompleted: true,
+        saleId,
+        requestId,
+        amountFcfa: planDef.priceFcfa,
+        currency: "XAF",
+        subscriptionProof,
       });
     }
 
-    const checkoutUrl = String(data.checkout_url);
-    let parsedCheckout: URL;
-    try {
-      parsedCheckout = new URL(checkoutUrl);
-    } catch {
-      return res.status(502).json({ error: "URL de paiement SasPay invalide." });
-    }
-    if (parsedCheckout.protocol !== "https:") {
-      return res.status(502).json({ error: "URL de paiement SasPay non sécurisée." });
+    const rawCheckoutUrl = String(
+      data?.payment?.checkout_url || data?.checkout_url || ""
+    ).trim();
+
+    if (!chariowResp.ok || !rawCheckoutUrl) {
+      const apiMsg =
+        jsonBody?.message ||
+        jsonBody?.error ||
+        (step === "already_purchased"
+          ? "Ce produit a déjà été acheté pour cet e-mail sur Chariow."
+          : `Chariow HTTP ${chariowResp.status}`);
+      console.warn("[Chariow] create-checkout failed:", chariowResp.status, jsonBody);
+      return res.status(502).json({
+        error: `Impossible d'initialiser le paiement Chariow (${String(apiMsg)}).`,
+      });
     }
 
-    const sessionId = String(data.id || data.session_id || data.slug || requestId);
+    let parsedCheckout: URL;
+    try {
+      parsedCheckout = new URL(rawCheckoutUrl);
+    } catch {
+      return res.status(502).json({ error: "URL de paiement Chariow invalide." });
+    }
+    if (parsedCheckout.protocol !== "https:") {
+      return res.status(502).json({ error: "URL de paiement Chariow non sécurisée." });
+    }
+
+    const sessionSaleId = saleId || requestId;
     const checkoutToken = signHmacToken({
       requestId,
-      sessionId,
+      saleId: sessionSaleId,
+      productId,
       uid: authUser.uid,
       email: authUser.email,
       plan,
@@ -322,32 +400,32 @@ app.post("/api/payments/saspay/create-checkout", async (req, res) => {
     });
 
     return res.json({
-      checkoutUrl,
-      sessionId,
+      checkoutUrl: rawCheckoutUrl,
+      saleId: sessionSaleId,
       requestId,
       checkoutToken,
       amountFcfa: planDef.priceFcfa,
       currency: "XAF",
-      mode: cfg.isSandbox ? "sandbox" : "live",
     });
   } catch (err) {
-    console.error("[SasPay] create-checkout exception:", err);
+    console.error("[Chariow] create-checkout exception:", err);
     return res.status(502).json({
-      error: "Erreur de connexion avec la passerelle SasPay. Veuillez réessayer.",
+      error: "Erreur de connexion avec la passerelle Chariow. Veuillez réessayer.",
     });
   }
 });
 
-app.post("/api/payments/saspay/verify", async (req, res) => {
+app.post("/api/payments/chariow/verify", async (req, res) => {
   const authUser = await verifyFirebaseBearer(req);
   if (!authUser) {
     return res.status(401).json({ error: "Authentification Google requise." });
   }
 
-  const { checkoutToken } = req.body ?? {};
+  const { checkoutToken, saleId: returnedSaleId } = req.body ?? {};
   const tokenData = verifyHmacToken<{
     requestId: string;
-    sessionId: string;
+    saleId: string;
+    productId: string;
     uid: string;
     email: string;
     plan: "plus" | "pro" | "ultra";
@@ -367,57 +445,78 @@ app.post("/api/payments/saspay/verify", async (req, res) => {
     return res.status(400).json({ error: "Session de paiement expirée." });
   }
 
-  const cfg = getSasPayConfig();
+  const cfg = getChariowConfig();
   if (!cfg.enabled) {
-    return res.status(503).json({ error: "Passerelle SasPay non configurée." });
+    return res.status(503).json({ error: "Passerelle Chariow non configurée." });
+  }
+
+  const candidateSaleIds: string[] = [];
+  if (tokenData.saleId && tokenData.saleId !== tokenData.requestId) {
+    candidateSaleIds.push(tokenData.saleId);
+  }
+  if (
+    typeof returnedSaleId === "string" &&
+    /^[a-zA-Z0-9_-]{4,80}$/.test(returnedSaleId.trim()) &&
+    !candidateSaleIds.includes(returnedSaleId.trim())
+  ) {
+    candidateSaleIds.push(returnedSaleId.trim());
   }
 
   let confirmedPaid = false;
-  let remoteStatus = "PENDING";
+  let confirmedSaleId = tokenData.saleId;
+  let remoteStatus = "pending";
 
-  const webhookMatch = verifiedSasPaySessions.get(tokenData.sessionId);
-  if (webhookMatch && isSasPayPaidStatus(webhookMatch.status)) {
-    confirmedPaid = true;
-    remoteStatus = webhookMatch.status;
+  for (const sid of candidateSaleIds) {
+    const webhookMatch = verifiedChariowSales.get(sid);
+    if (
+      webhookMatch &&
+      isChariowPaidStatus(webhookMatch.status) &&
+      (!webhookMatch.productId || webhookMatch.productId === tokenData.productId) &&
+      (!webhookMatch.email || webhookMatch.email === authUser.email)
+    ) {
+      confirmedPaid = true;
+      confirmedSaleId = sid;
+      remoteStatus = webhookMatch.status;
+      break;
+    }
   }
 
   if (!confirmedPaid) {
-    try {
-      const checkResp = await fetch(
-        `${cfg.baseUrl}/checkout-sessions/${encodeURIComponent(tokenData.sessionId)}/`,
-        {
-          headers: {
-            Authorization: `Bearer ${cfg.secretKey}`,
-            Accept: "application/json",
-          },
-        }
-      );
-
-      if (checkResp.ok) {
-        const jsonBody = (await checkResp.json().catch(() => ({}))) as Record<string, any>;
-        const data = (jsonBody?.data && typeof jsonBody.data === "object" ? jsonBody.data : jsonBody) as Record<
-          string,
-          any
-        >;
-        remoteStatus = String(
-          data?.status || data?.payment_status || data?.transaction?.status || "PENDING"
+    for (const sid of candidateSaleIds) {
+      try {
+        const checkResp = await fetch(
+          `${cfg.baseUrl}/sales/${encodeURIComponent(sid)}`,
+          {
+            headers: {
+              Authorization: `Bearer ${cfg.apiKey}`,
+              Accept: "application/json",
+            },
+          }
         );
-        const txStatus = data?.transaction?.status;
-        const paidAmountRaw = data?.amount ?? data?.transaction?.amount;
-        const paidCurrency = String(data?.currency || data?.transaction?.currency || "XAF").toUpperCase();
-        const paidAmountNum = paidAmountRaw !== undefined ? Number(paidAmountRaw) : tokenData.amountFcfa;
 
-        if (
-          (isSasPayPaidStatus(remoteStatus) || isSasPayPaidStatus(txStatus)) &&
-          paidCurrency === "XAF" &&
-          Number.isFinite(paidAmountNum) &&
-          paidAmountNum >= tokenData.amountFcfa
-        ) {
-          confirmedPaid = true;
+        if (checkResp.ok) {
+          const jsonBody = (await checkResp.json().catch(() => ({}))) as Record<string, any>;
+          const data = (
+            jsonBody?.data && typeof jsonBody.data === "object" ? jsonBody.data : jsonBody
+          ) as Record<string, any>;
+          remoteStatus = String(data?.status || data?.payment_status || "pending");
+          const remoteProductId = String(data?.product?.id || data?.product_id || "").trim();
+          const remoteEmail = String(
+            data?.customer?.email || data?.email || ""
+          ).toLowerCase().trim();
+
+          const productMatches = !remoteProductId || remoteProductId === tokenData.productId;
+          const emailMatches = !remoteEmail || remoteEmail === authUser.email;
+
+          if (isChariowPaidStatus(remoteStatus) && productMatches && emailMatches) {
+            confirmedPaid = true;
+            confirmedSaleId = String(data?.id || sid);
+            break;
+          }
         }
+      } catch (err) {
+        console.warn("[Chariow] sale lookup failed:", err);
       }
-    } catch (err) {
-      console.warn("[SasPay] checkout session lookup failed:", err);
     }
   }
 
@@ -426,35 +525,27 @@ app.post("/api/payments/saspay/verify", async (req, res) => {
       verified: false,
       status: remoteStatus,
       requestId: tokenData.requestId,
-      sessionId: tokenData.sessionId,
+      saleId: confirmedSaleId,
     });
   }
 
-  const now = Date.now();
-  const expiresAt = now + 31 * 24 * 60 * 60 * 1000; // 31 days monthly cycle
-  const proofPayload = {
+  const subscriptionProof = issueSubscriptionProofPayload({
     uid: authUser.uid,
     email: authUser.email,
     plan: tokenData.plan,
-    sessionId: tokenData.sessionId,
+    sessionId: confirmedSaleId,
     amountFcfa: tokenData.amountFcfa,
-    currency: "XAF",
-    activatedAt: now,
-    expiresAt,
-  };
-  const proofToken = signHmacToken(proofPayload);
+  });
 
   return res.json({
     verified: true,
     requestId: tokenData.requestId,
-    subscriptionProof: {
-      token: proofToken,
-      ...proofPayload,
-    },
+    saleId: confirmedSaleId,
+    subscriptionProof,
   });
 });
 
-app.post("/api/payments/saspay/validate-proof", async (req, res) => {
+app.post("/api/payments/chariow/validate-proof", async (req, res) => {
   const authUser = await verifyFirebaseBearer(req);
   if (!authUser) {
     return res.status(401).json({ valid: false });
@@ -489,55 +580,49 @@ app.post("/api/payments/saspay/validate-proof", async (req, res) => {
   });
 });
 
-app.post("/api/payments/saspay/webhook", (req, res) => {
-  const cfg = getSasPayConfig();
+app.post("/api/payments/chariow/webhook", (req, res) => {
+  const cfg = getChariowConfig();
   if (!cfg.webhookSecret) {
-    return res.status(503).json({ error: "SASPAY_WEBHOOK_SECRET not configured" });
+    return res.status(503).json({ error: "CHARIOW_WEBHOOK_SECRET not configured" });
   }
 
-  const signature = String(
-    req.headers["x-webhook-signature"] || req.headers["x-saspay-signature"] || ""
-  ).trim();
-  const timestamp = String(
-    req.headers["x-webhook-timestamp"] || req.headers["x-saspay-timestamp"] || ""
-  ).trim();
+  const signature = String(req.headers["x-chariow-signature"] || "").trim();
   const rawBodyBuf = (req as express.Request & { rawBody?: Buffer }).rawBody;
   const rawBodyStr = rawBodyBuf ? rawBodyBuf.toString("utf-8") : JSON.stringify(req.body || {});
 
-  if (!signature || !timestamp) {
-    return res.status(401).json({ error: "Missing webhook signature headers" });
-  }
-
-  const tsNum = Number(timestamp);
-  const nowSec = Math.floor(Date.now() / 1000);
-  if (!Number.isFinite(tsNum) || Math.abs(nowSec - tsNum) > 300) {
-    return res.status(401).json({ error: "Stale or invalid webhook timestamp" });
+  if (!signature) {
+    return res.status(401).json({ error: "Missing x-chariow-signature header" });
   }
 
   const expectedHex = crypto
     .createHmac("sha256", cfg.webhookSecret)
-    .update(`${timestamp}.${rawBodyStr}`)
+    .update(rawBodyStr)
     .digest("hex");
 
   const sigClean = signature.replace(/^sha256=/i, "").toLowerCase();
   const a = Buffer.from(sigClean);
   const b = Buffer.from(expectedHex.toLowerCase());
   if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
-    return res.status(401).json({ error: "Invalid webhook signature" });
+    return res.status(401).json({ error: "Invalid Chariow webhook signature" });
   }
 
-  const eventName = String(req.body?.event || "").toLowerCase();
-  const data = req.body?.data || {};
-  const sessionKey = String(
-    data?.checkout_session_id || data?.session_id || data?.id || data?.reference || ""
-  );
+  const eventHeader = String(req.headers["x-pulse-event"] || req.body?.event || "").toLowerCase();
+  const data = (req.body?.data && typeof req.body.data === "object" ? req.body.data : req.body) || {};
+  const saleObj = data?.sale && typeof data.sale === "object" ? data.sale : data;
+  const saleId = String(saleObj?.id || data?.purchase?.id || "").trim();
+  const productId = String(data?.product?.id || saleObj?.product?.id || data?.product_id || "").trim();
+  const customerEmail = String(
+    data?.customer?.email || saleObj?.customer?.email || data?.email || ""
+  ).toLowerCase().trim();
 
-  if (sessionKey && (eventName === "transaction.success" || isSasPayPaidStatus(data?.status))) {
-    verifiedSasPaySessions.set(sessionKey, {
-      status: "PAID",
-      amount: data?.amount ? String(data.amount) : undefined,
-      currency: data?.currency ? String(data.currency) : undefined,
-      email: data?.customer?.email ? String(data.customer.email).toLowerCase() : undefined,
+  if (
+    saleId &&
+    (eventHeader === "successful.sale" || isChariowPaidStatus(saleObj?.status || data?.status))
+  ) {
+    verifiedChariowSales.set(saleId, {
+      status: "completed",
+      productId: productId || undefined,
+      email: customerEmail || undefined,
       receivedAt: Date.now(),
     });
   }
@@ -715,7 +800,7 @@ app.post("/api/chat", async (req, res) => {
     });
   }
 
-  const { messages, model, customInstructions } = req.body ?? {};
+  const { messages, model, customInstructions, workspaceContext } = req.body ?? {};
   if (!Array.isArray(messages) || messages.length === 0) {
     return res.status(400).json({
       error: "Requête invalide : la liste des messages est requise.",
@@ -809,13 +894,22 @@ app.post("/api/chat", async (req, res) => {
       ? customInstructions.trim().slice(0, 4000)
       : "";
 
+  const sanitizedWorkspaceContext =
+    typeof workspaceContext === "string"
+      ? workspaceContext.trim().slice(0, 6000)
+      : "";
+
   const modelFocusBlock = tchoumiModelDef?.systemFocus
     ? `\n\n${tchoumiModelDef.systemFocus}`
     : "";
 
-  const fullInstruction = sanitizedCustomInstructions
-    ? `${TCHOUMI_SYSTEM_PROMPT}${modelFocusBlock}\n\nInstructions supplémentaires de l'utilisateur :\n${sanitizedCustomInstructions}`
-    : `${TCHOUMI_SYSTEM_PROMPT}${modelFocusBlock}`;
+  let fullInstruction = `${TCHOUMI_SYSTEM_PROMPT}${modelFocusBlock}`;
+  if (sanitizedCustomInstructions) {
+    fullInstruction += `\n\nInstructions supplémentaires de l'utilisateur :\n${sanitizedCustomInstructions}`;
+  }
+  if (sanitizedWorkspaceContext) {
+    fullInstruction += `\n\n${sanitizedWorkspaceContext}`;
+  }
 
   // Set SSE Headers
   res.setHeader("Content-Type", "text/event-stream; charset=utf-8");

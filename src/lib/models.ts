@@ -44,8 +44,8 @@ export interface PlanQuotaLimits {
 
 export const PLAN_LIMITS: Record<UserPlan, PlanQuotaLimits> = {
   free: {
-    dailyMessages: 15,
-    dailyImages: 2,
+    dailyMessages: null,
+    dailyImages: 8,
     dailyVoiceSessions: 1,
     videoIncluded: false,
   },
@@ -232,15 +232,15 @@ export const TCHOUMI_PLANS: SubscriptionPlanDef[] = [
     modelsIncluded: ['Tchoumi Spark', 'Tchoumi Pulse'],
     features: {
       fr: [
-        '15 messages IA / jour (Tchoumi Spark & Pulse)',
-        '2 créations d’images IA / jour',
+        'Messages IA illimités (Tchoumi Spark & Pulse)',
+        '8 créations d’images IA / jour',
         '1 session Tchoumi Voice / jour',
         'Analyse de documents & code standard',
         'Génération de vidéo & modèles experts verrouillés',
       ],
       en: [
-        '15 AI messages / day (Tchoumi Spark & Pulse)',
-        '2 AI image generations / day',
+        'Unlimited AI messages (Tchoumi Spark & Pulse)',
+        '8 AI image generations / day',
         '1 Tchoumi Voice session / day',
         'Standard document & code analysis',
         'AI video & expert models locked',

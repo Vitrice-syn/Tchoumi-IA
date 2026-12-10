@@ -17,14 +17,14 @@ import { db, sanitizeForFirestore } from '../firebase';
 import { ActiveSubscriptionProof, Language, PaymentMethod, UserPlan } from '../types';
 import { TCHOUMI_PLANS, getPlanById } from '../lib/models';
 import {
-  SasPayConfig,
-  PendingSasPayCheckout,
-  clearPendingSasPayCheckout,
-  createSasPayCheckout,
-  fetchSasPayConfig,
-  getPendingSasPayCheckout,
-  savePendingSasPayCheckout,
-  verifySasPayCheckout,
+  ChariowConfig,
+  PendingChariowCheckout,
+  clearPendingChariowCheckout,
+  createChariowCheckout,
+  fetchChariowConfig,
+  getPendingChariowCheckout,
+  savePendingChariowCheckout,
+  verifyChariowCheckout,
 } from '../lib/payments';
 import { cn } from '../lib/utils';
 
@@ -67,19 +67,18 @@ export const SubscriptionRequestModal: React.FC<SubscriptionRequestModalProps> =
   const [selectedPlan, setSelectedPlan] = useState<'plus' | 'pro' | 'ultra'>(normalizedInitial);
   const [fullName, setFullName] = useState(userDisplayName || '');
   const [phone, setPhone] = useState('');
-  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('saspay');
+  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('chariow');
   const [notes, setNotes] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
-  const [isVerifyingSasPay, setIsVerifyingSasPay] = useState(false);
+  const [isVerifyingChariow, setIsVerifyingChariow] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [submittedRequestId, setSubmittedRequestId] = useState<string | null>(null);
-  const [sasPayConfig, setSasPayConfig] = useState<SasPayConfig>({
+  const [chariowConfig, setChariowConfig] = useState<ChariowConfig>({
     enabled: false,
-    mode: 'live',
     currency: 'XAF',
   });
   const [checkoutUrl, setCheckoutUrl] = useState<string | null>(null);
-  const [pendingCheckout, setPendingCheckout] = useState<PendingSasPayCheckout | null>(null);
+  const [pendingCheckout, setPendingCheckout] = useState<PendingChariowCheckout | null>(null);
   const [verifiedSuccessPlan, setVerifiedSuccessPlan] = useState<'plus' | 'pro' | 'ultra' | null>(
     null
   );
@@ -94,9 +93,9 @@ export const SubscriptionRequestModal: React.FC<SubscriptionRequestModalProps> =
       setSubmittedRequestId(null);
       setCheckoutUrl(null);
       setVerifiedSuccessPlan(null);
-      setPendingCheckout(getPendingSasPayCheckout());
-      void fetchSasPayConfig().then((cfg) => {
-        setSasPayConfig(cfg);
+      setPendingCheckout(getPendingChariowCheckout());
+      void fetchChariowConfig().then((cfg) => {
+        setChariowConfig(cfg);
       });
     }
   }, [isOpen, normalizedInitial, userDisplayName, userEmail]);
@@ -118,9 +117,9 @@ export const SubscriptionRequestModal: React.FC<SubscriptionRequestModalProps> =
   const paymentOptions: { id: PaymentMethod; label: string; hint?: string }[] = isFr
     ? [
         {
-          id: 'saspay',
-          label: 'SasPay (Paiement instantané)',
-          hint: 'Mobile Money (OM/MTN/Wave) & Carte · Activation automatique',
+          id: 'chariow',
+          label: 'Chariow (Paiement instantané)',
+          hint: 'Orange Money, MTN MoMo, Wave & Carte bancaire · Activation automatique',
         },
         { id: 'orange_money', label: 'Orange Money (Manuel)' },
         { id: 'mtn_momo', label: 'MTN MoMo (Manuel)' },
@@ -128,8 +127,8 @@ export const SubscriptionRequestModal: React.FC<SubscriptionRequestModalProps> =
       ]
     : [
         {
-          id: 'saspay',
-          label: 'SasPay (Instant Checkout)',
+          id: 'chariow',
+          label: 'Chariow (Instant Checkout)',
           hint: 'Mobile Money & Card · Automatic activation',
         },
         { id: 'orange_money', label: 'Orange Money (Manual)' },
@@ -137,24 +136,24 @@ export const SubscriptionRequestModal: React.FC<SubscriptionRequestModalProps> =
         { id: 'whatsapp', label: 'Direct WhatsApp' },
       ];
 
-  const handleVerifyPendingSasPay = async (targetCheckout?: PendingSasPayCheckout | null) => {
-    const pending = targetCheckout || pendingCheckout || getPendingSasPayCheckout();
+  const handleVerifyPendingChariow = async (targetCheckout?: PendingChariowCheckout | null) => {
+    const pending = targetCheckout || pendingCheckout || getPendingChariowCheckout();
     if (!pending?.checkoutToken) return;
     setFormError(null);
-    setIsVerifyingSasPay(true);
+    setIsVerifyingChariow(true);
     try {
-      const result = await verifySasPayCheckout(pending.checkoutToken);
+      const result = await verifyChariowCheckout(pending.checkoutToken, pending.saleId);
       if (result.verified && result.subscriptionProof) {
         try {
           await setDoc(
             doc(db, 'subscription_requests', pending.requestId),
-            { saspayStatus: 'paid', processedAt: Date.now() },
+            { chariowStatus: 'paid', processedAt: Date.now() },
             { merge: true }
           );
         } catch {
           // ignore if request wasn't stored
         }
-        clearPendingSasPayCheckout();
+        clearPendingChariowCheckout();
         setPendingCheckout(null);
         setCheckoutUrl(null);
         setVerifiedSuccessPlan(result.subscriptionProof.plan);
@@ -162,19 +161,19 @@ export const SubscriptionRequestModal: React.FC<SubscriptionRequestModalProps> =
       } else {
         setFormError(
           isFr
-            ? `Paiement SasPay en attente (statut actuel : ${result.status || 'PENDING'}). Finalisez le règlement sur la page SasPay puis cliquez de nouveau sur Vérifier.`
-            : `SasPay payment still pending (status: ${result.status || 'PENDING'}). Complete payment on SasPay and click Verify again.`
+            ? `Paiement Chariow en attente (statut actuel : ${result.status || 'pending'}). Finalisez le règlement sur Chariow puis cliquez de nouveau sur Vérifier.`
+            : `Chariow payment still pending (status: ${result.status || 'pending'}). Complete payment on Chariow and click Verify again.`
         );
       }
     } catch (err: any) {
       setFormError(
         err?.message ||
           (isFr
-            ? 'Impossible de vérifier le paiement SasPay pour le moment.'
-            : 'Unable to verify SasPay payment right now.')
+            ? 'Impossible de vérifier le paiement Chariow pour le moment.'
+            : 'Unable to verify Chariow payment right now.')
       );
     } finally {
-      setIsVerifyingSasPay(false);
+      setIsVerifyingChariow(false);
     }
   };
 
@@ -212,16 +211,33 @@ export const SubscriptionRequestModal: React.FC<SubscriptionRequestModalProps> =
 
     setIsSubmitting(true);
     try {
-      if (paymentMethod === 'saspay') {
-        const session = await createSasPayCheckout({
+      if (paymentMethod === 'chariow') {
+        const session = await createChariowCheckout({
           plan: selectedPlan,
           fullName: trimmedName,
           phone: trimmedPhone,
         });
 
-        const pendingObj: PendingSasPayCheckout = {
+        if (session.immediateCompleted && session.subscriptionProof) {
+          clearPendingChariowCheckout();
+          setPendingCheckout(null);
+          setCheckoutUrl(null);
+          setVerifiedSuccessPlan(session.subscriptionProof.plan);
+          onActivated?.(session.subscriptionProof.plan, session.subscriptionProof);
+          return;
+        }
+
+        if (!session.checkoutUrl || !session.checkoutToken) {
+          throw new Error(
+            isFr
+              ? 'Lien de paiement Chariow introuvable.'
+              : 'Chariow checkout URL missing.'
+          );
+        }
+
+        const pendingObj: PendingChariowCheckout = {
           checkoutToken: session.checkoutToken,
-          sessionId: session.sessionId,
+          saleId: session.saleId,
           requestId: session.requestId,
           plan: selectedPlan,
           email: verifiedEmail,
@@ -230,7 +246,7 @@ export const SubscriptionRequestModal: React.FC<SubscriptionRequestModalProps> =
           amountFcfa: session.amountFcfa,
           createdAt: Date.now(),
         };
-        savePendingSasPayCheckout(pendingObj);
+        savePendingChariowCheckout(pendingObj);
         setPendingCheckout(pendingObj);
         setCheckoutUrl(session.checkoutUrl);
 
@@ -240,12 +256,12 @@ export const SubscriptionRequestModal: React.FC<SubscriptionRequestModalProps> =
             fullName: trimmedName.slice(0, 120),
             email: verifiedEmail.slice(0, 160),
             phone: trimmedPhone.slice(0, 40),
-            paymentMethod: 'saspay' as const,
+            paymentMethod: 'chariow' as const,
             plan: selectedPlan,
             priceLabel,
             amountFcfa: session.amountFcfa,
-            saspaySessionId: session.sessionId.slice(0, 120),
-            saspayStatus: 'pending' as const,
+            chariowSaleId: session.saleId.slice(0, 120),
+            chariowStatus: 'pending' as const,
             ...(trimmedNotes ? { notes: trimmedNotes.slice(0, 500) } : {}),
             status: 'pending' as const,
             uid: userUid,
@@ -253,7 +269,7 @@ export const SubscriptionRequestModal: React.FC<SubscriptionRequestModalProps> =
           });
           await setDoc(doc(db, 'subscription_requests', session.requestId), payload);
         } catch (fsErr) {
-          console.warn('Could not log SasPay request to Firestore:', fsErr);
+          console.warn('Could not log Chariow request to Firestore:', fsErr);
         }
 
         try {
@@ -366,8 +382,8 @@ export const SubscriptionRequestModal: React.FC<SubscriptionRequestModalProps> =
               </h1>
               <p className="text-sm text-neutral-400 mt-2 max-w-2xl leading-relaxed">
                 {isFr
-                  ? 'Payez en ligne via SasPay (Mobile Money & Carte bancaire) pour activer votre formule instantanément sur votre adresse Gmail.'
-                  : 'Pay securely online via SasPay (Mobile Money & Card) to activate your plan automatically on your Gmail account.'}
+                  ? 'Payez en ligne via Chariow (Mobile Money & Carte bancaire) pour activer votre formule instantanément sur votre adresse Gmail.'
+                  : 'Pay securely online via Chariow (Mobile Money & Card) to activate your plan automatically on your Gmail account.'}
               </p>
             </div>
 
@@ -444,8 +460,8 @@ export const SubscriptionRequestModal: React.FC<SubscriptionRequestModalProps> =
                       </div>
                       <p className="text-sm text-neutral-300 leading-relaxed">
                         {isFr
-                          ? `Votre abonnement a été vérifié auprès de SasPay et activé pour 31 jours sur le compte :`
-                          : `Your payment has been verified with SasPay and activated for 31 days on account:`}
+                          ? `Votre paiement a été vérifié auprès de Chariow et activé pour 31 jours sur le compte :`
+                          : `Your payment has been verified with Chariow and activated for 31 days on account:`}
                       </p>
                       <p className="font-mono text-sm text-emerald-300 font-medium">
                         {verifiedEmail}
@@ -463,12 +479,12 @@ export const SubscriptionRequestModal: React.FC<SubscriptionRequestModalProps> =
                   <div className="border border-white/15 bg-[#0f1117] p-6 sm:p-8 space-y-6 rounded-none">
                     <div className="space-y-2">
                       <p className="text-xs font-mono text-emerald-400">
-                        SASPAY CHECKOUT · {activePlanDef.priceFcfa.toLocaleString('fr-FR')} FCFA
+                        CHARIOW CHECKOUT · {activePlanDef.priceFcfa.toLocaleString('fr-FR')} FCFA
                       </p>
                       <h2 className="text-lg font-semibold text-white">
                         {isFr
-                          ? 'Finaliser votre paiement sur SasPay'
-                          : 'Complete your payment on SasPay'}
+                          ? 'Finaliser votre paiement sur Chariow'
+                          : 'Complete your payment on Chariow'}
                       </h2>
                       <p className="text-sm text-neutral-400 leading-relaxed">
                         {isFr
@@ -485,17 +501,17 @@ export const SubscriptionRequestModal: React.FC<SubscriptionRequestModalProps> =
                         className="flex-1 py-3 px-5 bg-white hover:bg-neutral-200 text-black font-semibold text-sm flex items-center justify-center gap-2 transition-colors rounded-none"
                       >
                         <span>
-                          {isFr ? 'Ouvrir la page de paiement SasPay' : 'Open SasPay payment page'}
+                          {isFr ? 'Ouvrir la page de paiement Chariow' : 'Open Chariow payment page'}
                         </span>
                         <ExternalLink size={15} />
                       </a>
                       <button
                         type="button"
-                        disabled={isVerifyingSasPay}
-                        onClick={() => handleVerifyPendingSasPay()}
+                        disabled={isVerifyingChariow}
+                        onClick={() => handleVerifyPendingChariow()}
                         className="py-3 px-5 border border-emerald-500/40 bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-300 text-sm font-medium flex items-center justify-center gap-2 transition-colors cursor-pointer rounded-none"
                       >
-                        {isVerifyingSasPay ? (
+                        {isVerifyingChariow ? (
                           <Loader2 size={15} className="animate-spin" />
                         ) : (
                           <RefreshCw size={15} />
@@ -592,8 +608,8 @@ export const SubscriptionRequestModal: React.FC<SubscriptionRequestModalProps> =
                         <div className="space-y-0.5 text-xs">
                           <p className="font-semibold text-amber-200">
                             {isFr
-                              ? `Paiement SasPay en attente (${getPlanById(pendingCheckout.plan).name})`
-                              : `Pending SasPay payment (${getPlanById(pendingCheckout.plan).name})`}
+                              ? `Paiement Chariow en attente (${getPlanById(pendingCheckout.plan).name})`
+                              : `Pending Chariow payment (${getPlanById(pendingCheckout.plan).name})`}
                           </p>
                           <p className="text-neutral-300">
                             {isFr
@@ -603,11 +619,11 @@ export const SubscriptionRequestModal: React.FC<SubscriptionRequestModalProps> =
                         </div>
                         <button
                           type="button"
-                          disabled={isVerifyingSasPay}
-                          onClick={() => handleVerifyPendingSasPay(pendingCheckout)}
+                          disabled={isVerifyingChariow}
+                          onClick={() => handleVerifyPendingChariow(pendingCheckout)}
                           className="px-4 py-2 bg-white hover:bg-neutral-200 text-black font-semibold text-xs flex items-center gap-1.5 transition-colors cursor-pointer shrink-0 rounded-none"
                         >
-                          {isVerifyingSasPay ? (
+                          {isVerifyingChariow ? (
                             <Loader2 size={13} className="animate-spin" />
                           ) : (
                             <RefreshCw size={13} />
@@ -727,7 +743,7 @@ export const SubscriptionRequestModal: React.FC<SubscriptionRequestModalProps> =
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                         {paymentOptions.map((opt) => {
                           const isSelected = paymentMethod === opt.id;
-                          const isSasPayOpt = opt.id === 'saspay';
+                          const isChariowOpt = opt.id === 'chariow';
                           return (
                             <button
                               key={opt.id}
@@ -735,7 +751,7 @@ export const SubscriptionRequestModal: React.FC<SubscriptionRequestModalProps> =
                               onClick={() => setPaymentMethod(opt.id)}
                               className={cn(
                                 'px-3.5 py-2.5 border text-xs font-medium transition-colors cursor-pointer text-left flex flex-col gap-1 rounded-none',
-                                isSasPayOpt && 'sm:col-span-2',
+                                isChariowOpt && 'sm:col-span-2',
                                 isSelected
                                   ? 'bg-white/[0.08] border-white text-white'
                                   : 'bg-[#0f1117] border-white/12 text-neutral-400 hover:text-neutral-200 hover:border-white/30'
@@ -744,19 +760,17 @@ export const SubscriptionRequestModal: React.FC<SubscriptionRequestModalProps> =
                               <div className="flex items-center justify-between gap-2 w-full">
                                 <span className="font-semibold">{opt.label}</span>
                                 <div className="flex items-center gap-2 shrink-0">
-                                  {isSasPayOpt && (
+                                  {isChariowOpt && (
                                     <span
                                       className={cn(
                                         'text-[10px] font-mono px-1.5 py-0.5 border rounded-none',
-                                        sasPayConfig.enabled
+                                        chariowConfig.enabled
                                           ? 'border-emerald-500/40 text-emerald-300 bg-emerald-500/10'
                                           : 'border-amber-500/40 text-amber-300 bg-amber-500/10'
                                       )}
                                     >
-                                      {sasPayConfig.enabled
-                                        ? sasPayConfig.mode === 'sandbox'
-                                          ? 'SANDBOX'
-                                          : 'ACTIF'
+                                      {chariowConfig.enabled
+                                        ? 'ACTIF'
                                         : isFr
                                           ? 'CLÉ REQUISE'
                                           : 'KEY NEEDED'}
@@ -777,7 +791,7 @@ export const SubscriptionRequestModal: React.FC<SubscriptionRequestModalProps> =
                     </div>
 
                     {/* Optional Notes */}
-                    {paymentMethod !== 'saspay' && (
+                    {paymentMethod !== 'chariow' && (
                       <div className="space-y-1.5">
                         <label
                           htmlFor="sub-notes"
@@ -838,10 +852,10 @@ export const SubscriptionRequestModal: React.FC<SubscriptionRequestModalProps> =
                           <>
                             <Loader2 size={16} className="animate-spin" />
                             <span>
-                              {paymentMethod === 'saspay'
+                              {paymentMethod === 'chariow'
                                 ? isFr
-                                  ? 'Ouverture de SasPay...'
-                                  : 'Opening SasPay...'
+                                  ? 'Ouverture de Chariow...'
+                                  : 'Opening Chariow...'
                                 : isFr
                                   ? 'Envoi en cours...'
                                   : 'Submitting...'}
@@ -849,10 +863,10 @@ export const SubscriptionRequestModal: React.FC<SubscriptionRequestModalProps> =
                           </>
                         ) : (
                           <span>
-                            {paymentMethod === 'saspay'
+                            {paymentMethod === 'chariow'
                               ? isFr
-                                ? `Payer ${activePlanDef.priceFcfa.toLocaleString('fr-FR')} FCFA avec SasPay`
-                                : `Pay ${activePlanDef.priceFcfa.toLocaleString('en-US')} FCFA with SasPay`
+                                ? `Payer ${activePlanDef.priceFcfa.toLocaleString('fr-FR')} FCFA avec Chariow`
+                                : `Pay ${activePlanDef.priceFcfa.toLocaleString('en-US')} FCFA with Chariow`
                               : isFr
                                 ? 'Envoyer la demande manuelle'
                                 : 'Submit manual request'}
@@ -909,7 +923,7 @@ export const SubscriptionRequestModal: React.FC<SubscriptionRequestModalProps> =
 
                 <div className="border-t border-white/10 pt-5 space-y-2">
                   <p className="text-xs font-medium text-neutral-300">
-                    {isFr ? 'Activation automatique SasPay' : 'SasPay automatic activation'}
+                    {isFr ? 'Activation automatique Chariow' : 'Chariow automatic activation'}
                   </p>
                   <ol className="space-y-1.5 text-xs text-neutral-400 leading-relaxed">
                     <li>
@@ -921,8 +935,8 @@ export const SubscriptionRequestModal: React.FC<SubscriptionRequestModalProps> =
                     <li>
                       <span className="font-mono text-neutral-300 mr-1.5">02.</span>
                       {isFr
-                        ? 'Réglez par Mobile Money (OM/MTN) ou Carte sur SasPay.'
-                        : 'Pay via Mobile Money or Card on SasPay.'}
+                        ? 'Réglez par Mobile Money (OM/MTN/Wave) ou Carte sur Chariow.'
+                        : 'Pay via Mobile Money or Card on Chariow.'}
                     </li>
                     <li>
                       <span className="font-mono text-neutral-300 mr-1.5">03.</span>

@@ -93,7 +93,8 @@ export async function callGeminiStream(
   modelName: string = "gemini-4-hydrogen",
   onChunk: (text: string, thoughts?: string) => void,
   signal?: AbortSignal,
-  customInstructions?: string
+  customInstructions?: string,
+  workspaceContext?: string
 ): Promise<GeminiStreamResult> {
   // Keep last 16 conversation messages to keep payload lightweight, fast and consistent
   const recentMessages = messages.length > 16 ? messages.slice(-16) : messages;
@@ -107,6 +108,7 @@ export async function callGeminiStream(
       messages: recentMessages,
       model: modelName,
       customInstructions,
+      ...(workspaceContext ? { workspaceContext } : {}),
     }),
     signal,
   });

@@ -37,18 +37,21 @@ service cloud.firestore {
         && d.keys().hasAll(['fullName', 'email', 'phone', 'plan', 'status', 'uid', 'createdAt'])
         && d.keys().hasOnly([
           'id', 'fullName', 'email', 'phone', 'paymentMethod',
-          'plan', 'priceLabel', 'amountFcfa', 'saspaySessionId',
-          'saspayStatus', 'notes', 'status', 'uid', 'createdAt'
+          'plan', 'priceLabel', 'amountFcfa', 'chariowSaleId',
+          'chariowStatus', 'saspaySessionId', 'saspayStatus',
+          'notes', 'status', 'uid', 'createdAt'
         ])
         && d.uid == request.auth.uid
         && d.fullName is string && d.fullName.size() >= 2 && d.fullName.size() <= 120
         && d.email is string && d.email.size() >= 5 && d.email.size() <= 160
         && d.email.lower() == request.auth.token.email.lower()
         && d.phone is string && d.phone.size() >= 6 && d.phone.size() <= 40
-        && (!('paymentMethod' in d) || d.paymentMethod in ['saspay', 'orange_money', 'mtn_momo', 'card', 'whatsapp'])
+        && (!('paymentMethod' in d) || d.paymentMethod in ['chariow', 'saspay', 'orange_money', 'mtn_momo', 'card', 'whatsapp'])
         && d.plan in ['plus', 'pro', 'ultra']
         && (!('priceLabel' in d) || (d.priceLabel is string && d.priceLabel.size() <= 60))
         && (!('amountFcfa' in d) || d.amountFcfa is number)
+        && (!('chariowSaleId' in d) || (d.chariowSaleId is string && d.chariowSaleId.size() <= 120))
+        && (!('chariowStatus' in d) || d.chariowStatus in ['pending', 'paid', 'failed'])
         && (!('saspaySessionId' in d) || (d.saspaySessionId is string && d.saspaySessionId.size() <= 120))
         && (!('saspayStatus' in d) || d.saspayStatus in ['pending', 'paid', 'failed'])
         && (!('notes' in d) || (d.notes is string && d.notes.size() <= 500))
@@ -71,8 +74,9 @@ service cloud.firestore {
       allow update: if isFounder() || (
         isAuthenticated()
         && resource.data.uid == request.auth.uid
-        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['saspayStatus', 'processedAt'])
-        && request.resource.data.saspayStatus in ['pending', 'paid', 'failed']
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['chariowStatus', 'saspayStatus', 'processedAt'])
+        && (!('chariowStatus' in request.resource.data) || request.resource.data.chariowStatus in ['pending', 'paid', 'failed'])
+        && (!('saspayStatus' in request.resource.data) || request.resource.data.saspayStatus in ['pending', 'paid', 'failed'])
       );
       allow delete: if isFounder();
     }

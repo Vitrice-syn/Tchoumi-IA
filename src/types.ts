@@ -43,7 +43,7 @@ export type ModelProvider = 'gemini';
 
 export type UserPlan = 'free' | 'plus' | 'pro' | 'ultra';
 
-export type PaymentMethod = 'saspay' | 'orange_money' | 'mtn_momo' | 'card' | 'whatsapp';
+export type PaymentMethod = 'chariow' | 'orange_money' | 'mtn_momo' | 'card' | 'whatsapp';
 
 export interface ActiveSubscriptionProof {
   token: string;
@@ -65,6 +65,8 @@ export interface SubscriptionRequest {
   plan: 'plus' | 'pro' | 'ultra';
   priceLabel?: string;
   amountFcfa?: number;
+  chariowSaleId?: string;
+  chariowStatus?: 'pending' | 'paid' | 'failed';
   saspaySessionId?: string;
   saspayStatus?: 'pending' | 'paid' | 'failed';
   notes?: string;
