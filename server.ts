@@ -208,30 +208,55 @@ function normalizeReturnOrigin(rawOrigin: unknown): string {
   }
 }
 
+const DIAL_TO_ISO_COUNTRY: Array<{ dial: string; iso: string }> = [
+  { dial: "+237", iso: "CM" },
+  { dial: "+225", iso: "CI" },
+  { dial: "+221", iso: "SN" },
+  { dial: "+229", iso: "BJ" },
+  { dial: "+228", iso: "TG" },
+  { dial: "+241", iso: "GA" },
+  { dial: "+242", iso: "CG" },
+  { dial: "+243", iso: "CD" },
+  { dial: "+226", iso: "BF" },
+  { dial: "+223", iso: "ML" },
+  { dial: "+227", iso: "NE" },
+  { dial: "+224", iso: "GN" },
+  { dial: "+235", iso: "TD" },
+  { dial: "+236", iso: "CF" },
+  { dial: "+212", iso: "MA" },
+  { dial: "+213", iso: "DZ" },
+  { dial: "+216", iso: "TN" },
+  { dial: "+33", iso: "FR" },
+  { dial: "+32", iso: "BE" },
+  { dial: "+41", iso: "CH" },
+  { dial: "+44", iso: "GB" },
+  { dial: "+1", iso: "US" },
+];
+
 function parsePhoneForChariow(rawPhone: string): { number: string; country_code: string } {
   const trimmed = rawPhone.trim();
-  const knownCodes = [
-    "+237", "+225", "+221", "+229", "+228", "+241", "+242", "+243",
-    "+226", "+223", "+227", "+224", "+235", "+236", "+212", "+213",
-    "+216", "+33", "+32", "+41", "+44", "+1",
-  ];
   const compact = trimmed.replace(/[\s\-().]/g, "");
   const normalizedPlus = compact.startsWith("00") ? `+${compact.slice(2)}` : compact;
 
-  for (const code of knownCodes) {
-    if (normalizedPlus.startsWith(code)) {
-      const rest = normalizedPlus.slice(code.length).replace(/[^\d]/g, "");
+  for (const { dial, iso } of DIAL_TO_ISO_COUNTRY) {
+    if (normalizedPlus.startsWith(dial)) {
+      const rest = normalizedPlus.slice(dial.length).replace(/[^\d]/g, "");
       if (rest.length >= 6) {
-        return { country_code: code, number: rest };
+        const cleanRest = iso === "FR" && rest.startsWith("0") && rest.length === 10 ? rest.slice(1) : rest;
+        return { country_code: iso, number: cleanRest };
       }
     }
   }
 
   const digitsOnly = normalizedPlus.replace(/[^\d]/g, "");
-  if (digitsOnly.startsWith("237") && digitsOnly.length >= 12) {
-    return { country_code: "+237", number: digitsOnly.slice(3) };
+  for (const { dial, iso } of DIAL_TO_ISO_COUNTRY) {
+    const dialDigits = dial.slice(1);
+    if (digitsOnly.startsWith(dialDigits) && digitsOnly.length >= dialDigits.length + 8) {
+      return { country_code: iso, number: digitsOnly.slice(dialDigits.length) };
+    }
   }
-  return { country_code: "+237", number: digitsOnly };
+
+  return { country_code: "CM", number: digitsOnly };
 }
 
 function isChariowPaidStatus(status: unknown): boolean {
