@@ -14,14 +14,17 @@ import {
 } from 'lucide-react';
 import { doc, setDoc } from 'firebase/firestore';
 import { db, sanitizeForFirestore } from '../firebase';
-import { ActiveSubscriptionProof, Language, PaymentMethod, UserPlan } from '../types';
+import { ActiveSubscriptionProof, Language, UserPlan } from '../types';
 import { TCHOUMI_PLANS, getPlanById } from '../lib/models';
 import {
-  ChariowConfig,
+  getCountryByIso,
+  getSortedCountries,
+  validatePhoneForCountry,
+} from '../lib/countries';
+import {
   PendingChariowCheckout,
   clearPendingChariowCheckout,
   createChariowCheckout,
-  fetchChariowConfig,
   getPendingChariowCheckout,
   savePendingChariowCheckout,
   verifyChariowCheckout,
@@ -66,17 +69,11 @@ export const SubscriptionRequestModal: React.FC<SubscriptionRequestModalProps> =
 
   const [selectedPlan, setSelectedPlan] = useState<'plus' | 'pro' | 'ultra'>(normalizedInitial);
   const [fullName, setFullName] = useState(userDisplayName || '');
+  const [selectedCountryIso, setSelectedCountryIso] = useState('CM');
   const [phone, setPhone] = useState('');
-  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('chariow');
-  const [notes, setNotes] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
-  const [isVerifyingChariow, setIsVerifyingChariow] = useState(false);
+  const [isVerifyingPayment, setIsVerifyingPayment] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
-  const [submittedRequestId, setSubmittedRequestId] = useState<string | null>(null);
-  const [chariowConfig, setChariowConfig] = useState<ChariowConfig>({
-    enabled: false,
-    currency: 'XAF',
-  });
   const [checkoutUrl, setCheckoutUrl] = useState<string | null>(null);
   const [pendingCheckout, setPendingCheckout] = useState<PendingChariowCheckout | null>(null);
   const [verifiedSuccessPlan, setVerifiedSuccessPlan] = useState<'plus' | 'pro' | 'ultra' | null>(
@@ -84,19 +81,17 @@ export const SubscriptionRequestModal: React.FC<SubscriptionRequestModalProps> =
   );
 
   const verifiedEmail = (userEmail || '').toLowerCase().trim();
+  const sortedCountries = getSortedCountries(language);
+  const selectedCountry = getCountryByIso(selectedCountryIso);
 
   useEffect(() => {
     if (isOpen) {
       setSelectedPlan(normalizedInitial);
       setFullName((prev) => prev || userDisplayName || '');
       setFormError(null);
-      setSubmittedRequestId(null);
       setCheckoutUrl(null);
       setVerifiedSuccessPlan(null);
       setPendingCheckout(getPendingChariowCheckout());
-      void fetchChariowConfig().then((cfg) => {
-        setChariowConfig(cfg);
-      });
     }
   }, [isOpen, normalizedInitial, userDisplayName, userEmail]);
 
@@ -114,33 +109,11 @@ export const SubscriptionRequestModal: React.FC<SubscriptionRequestModalProps> =
   const activePlanDef = getPlanById(selectedPlan);
   const priceLabel = activePlanDef.priceLabel[language];
 
-  const paymentOptions: { id: PaymentMethod; label: string; hint?: string }[] = isFr
-    ? [
-        {
-          id: 'chariow',
-          label: 'Chariow (Paiement instantané)',
-          hint: 'Orange Money, MTN MoMo, Wave & Carte bancaire · Activation automatique',
-        },
-        { id: 'orange_money', label: 'Orange Money (Manuel)' },
-        { id: 'mtn_momo', label: 'MTN MoMo (Manuel)' },
-        { id: 'whatsapp', label: 'WhatsApp Direct' },
-      ]
-    : [
-        {
-          id: 'chariow',
-          label: 'Chariow (Instant Checkout)',
-          hint: 'Mobile Money & Card · Automatic activation',
-        },
-        { id: 'orange_money', label: 'Orange Money (Manual)' },
-        { id: 'mtn_momo', label: 'MTN MoMo (Manual)' },
-        { id: 'whatsapp', label: 'Direct WhatsApp' },
-      ];
-
-  const handleVerifyPendingChariow = async (targetCheckout?: PendingChariowCheckout | null) => {
+  const handleVerifyPendingPayment = async (targetCheckout?: PendingChariowCheckout | null) => {
     const pending = targetCheckout || pendingCheckout || getPendingChariowCheckout();
     if (!pending?.checkoutToken) return;
     setFormError(null);
-    setIsVerifyingChariow(true);
+    setIsVerifyingPayment(true);
     try {
       const result = await verifyChariowCheckout(pending.checkoutToken, pending.saleId);
       if (result.verified && result.subscriptionProof) {
@@ -161,19 +134,19 @@ export const SubscriptionRequestModal: React.FC<SubscriptionRequestModalProps> =
       } else {
         setFormError(
           isFr
-            ? `Paiement Chariow en attente (statut actuel : ${result.status || 'pending'}). Finalisez le règlement sur Chariow puis cliquez de nouveau sur Vérifier.`
-            : `Chariow payment still pending (status: ${result.status || 'pending'}). Complete payment on Chariow and click Verify again.`
+            ? `Paiement en attente (statut actuel : ${result.status || 'pending'}). Finalisez le règlement sur la page de paiement puis cliquez de nouveau sur Vérifier.`
+            : `Payment still pending (status: ${result.status || 'pending'}). Complete payment on the checkout page and click Verify again.`
         );
       }
     } catch (err: any) {
       setFormError(
         err?.message ||
           (isFr
-            ? 'Impossible de vérifier le paiement Chariow pour le moment.'
-            : 'Unable to verify Chariow payment right now.')
+            ? 'Impossible de vérifier le paiement pour le moment.'
+            : 'Unable to verify payment right now.')
       );
     } finally {
-      setIsVerifyingChariow(false);
+      setIsVerifyingPayment(false);
     }
   };
 
@@ -191,146 +164,112 @@ export const SubscriptionRequestModal: React.FC<SubscriptionRequestModalProps> =
     }
 
     const trimmedName = fullName.trim();
-    const trimmedPhone = phone.trim();
-    const trimmedNotes = notes.trim();
-
     if (trimmedName.length < 2) {
       setFormError(
         isFr ? 'Veuillez saisir votre nom complet.' : 'Please enter your full name.'
       );
       return;
     }
-    if (trimmedPhone.length < 6) {
+
+    const phoneValidation = validatePhoneForCountry(phone, selectedCountry, language);
+    if (!phoneValidation.valid) {
       setFormError(
-        isFr
-          ? 'Veuillez saisir un numéro WhatsApp / téléphone valide.'
-          : 'Please enter a valid phone / WhatsApp number.'
+        phoneValidation.error ||
+          (isFr
+            ? 'Veuillez saisir un numéro valide correspondant au pays sélectionné.'
+            : 'Please enter a valid phone number matching the selected country.')
       );
       return;
     }
 
     setIsSubmitting(true);
     try {
-      if (paymentMethod === 'chariow') {
-        const session = await createChariowCheckout({
-          plan: selectedPlan,
-          fullName: trimmedName,
-          phone: trimmedPhone,
-        });
+      const session = await createChariowCheckout({
+        plan: selectedPlan,
+        fullName: trimmedName,
+        phone: phoneValidation.e164,
+        countryCode: selectedCountry.iso,
+      });
 
-        if (session.immediateCompleted && session.subscriptionProof) {
-          clearPendingChariowCheckout();
-          setPendingCheckout(null);
-          setCheckoutUrl(null);
-          setVerifiedSuccessPlan(session.subscriptionProof.plan);
-          onActivated?.(session.subscriptionProof.plan, session.subscriptionProof);
-          return;
-        }
-
-        if (!session.checkoutUrl || !session.checkoutToken) {
-          throw new Error(
-            isFr
-              ? 'Lien de paiement Chariow introuvable.'
-              : 'Chariow checkout URL missing.'
-          );
-        }
-
-        const pendingObj: PendingChariowCheckout = {
-          checkoutToken: session.checkoutToken,
-          saleId: session.saleId,
-          requestId: session.requestId,
-          plan: selectedPlan,
-          email: verifiedEmail,
-          fullName: trimmedName,
-          phone: trimmedPhone,
-          amountFcfa: session.amountFcfa,
-          createdAt: Date.now(),
-        };
-        savePendingChariowCheckout(pendingObj);
-        setPendingCheckout(pendingObj);
-        setCheckoutUrl(session.checkoutUrl);
-
-        try {
-          const payload = sanitizeForFirestore({
-            id: session.requestId,
-            fullName: trimmedName.slice(0, 120),
-            email: verifiedEmail.slice(0, 160),
-            phone: trimmedPhone.slice(0, 40),
-            paymentMethod: 'chariow' as const,
-            plan: selectedPlan,
-            priceLabel,
-            amountFcfa: session.amountFcfa,
-            chariowSaleId: session.saleId.slice(0, 120),
-            chariowStatus: 'pending' as const,
-            ...(trimmedNotes ? { notes: trimmedNotes.slice(0, 500) } : {}),
-            status: 'pending' as const,
-            uid: userUid,
-            createdAt: Date.now(),
-          });
-          await setDoc(doc(db, 'subscription_requests', session.requestId), payload);
-        } catch (fsErr) {
-          console.warn('Could not log Chariow request to Firestore:', fsErr);
-        }
-
-        try {
-          if (window.top && window.top !== window.self) {
-            window.top.location.assign(session.checkoutUrl);
-          } else {
-            window.location.assign(session.checkoutUrl);
-          }
-        } catch {
-          // If sandbox blocks top-level navigation, user gets the direct link button below
-        }
+      if (session.immediateCompleted && session.subscriptionProof) {
+        clearPendingChariowCheckout();
+        setPendingCheckout(null);
+        setCheckoutUrl(null);
+        setVerifiedSuccessPlan(session.subscriptionProof.plan);
+        onActivated?.(session.subscriptionProof.plan, session.subscriptionProof);
         return;
       }
 
-      // Manual Mobile Money / WhatsApp request fallback
-      const requestId = `req_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
-      const payload = sanitizeForFirestore({
-        id: requestId,
-        fullName: trimmedName.slice(0, 120),
-        email: verifiedEmail.slice(0, 160),
-        phone: trimmedPhone.slice(0, 40),
-        paymentMethod,
-        plan: selectedPlan,
-        priceLabel,
-        amountFcfa: activePlanDef.priceFcfa,
-        ...(trimmedNotes ? { notes: trimmedNotes.slice(0, 500) } : {}),
-        status: 'pending' as const,
-        uid: userUid,
-        createdAt: Date.now(),
-      });
+      if (!session.checkoutUrl || !session.checkoutToken) {
+        throw new Error(
+          isFr
+            ? 'Lien de paiement introuvable.'
+            : 'Payment checkout URL missing.'
+        );
+      }
 
-      await setDoc(doc(db, 'subscription_requests', requestId), payload);
-      setSubmittedRequestId(requestId);
+      const pendingObj: PendingChariowCheckout = {
+        checkoutToken: session.checkoutToken,
+        saleId: session.saleId,
+        requestId: session.requestId,
+        plan: selectedPlan,
+        email: verifiedEmail,
+        fullName: trimmedName,
+        phone: phoneValidation.e164,
+        amountFcfa: session.amountFcfa,
+        createdAt: Date.now(),
+      };
+      savePendingChariowCheckout(pendingObj);
+      setPendingCheckout(pendingObj);
+      setCheckoutUrl(session.checkoutUrl);
+
+      try {
+        const payload = sanitizeForFirestore({
+          id: session.requestId,
+          fullName: trimmedName.slice(0, 120),
+          email: verifiedEmail.slice(0, 160),
+          phone: phoneValidation.e164.slice(0, 40),
+          paymentMethod: 'chariow' as const,
+          plan: selectedPlan,
+          priceLabel,
+          amountFcfa: session.amountFcfa,
+          chariowSaleId: session.saleId.slice(0, 120),
+          chariowStatus: 'pending' as const,
+          status: 'pending' as const,
+          uid: userUid,
+          createdAt: Date.now(),
+        });
+        await setDoc(doc(db, 'subscription_requests', session.requestId), payload);
+      } catch (fsErr) {
+        console.warn('Could not log checkout request to Firestore:', fsErr);
+      }
+
+      try {
+        if (window.top && window.top !== window.self) {
+          window.top.location.assign(session.checkoutUrl);
+        } else {
+          window.location.assign(session.checkoutUrl);
+        }
+      } catch {
+        // If sandbox blocks top-level navigation, user gets the direct link button below
+      }
     } catch (err: any) {
       console.error('Failed to process subscription:', err);
       const msg = String(err?.message || err || '');
-      if (msg.toLowerCase().includes('permission')) {
-        setFormError(
-          isFr
-            ? "La demande n'a pas pu être enregistrée dans Firestore (règles de sécurité en attente de publication). Vous pouvez tout de même envoyer votre demande via WhatsApp ci-dessous."
-            : 'Could not save request to Firestore (rules pending publish). You can still send your request via WhatsApp below.'
-        );
-      } else {
-        setFormError(
-          msg ||
-            (isFr
-              ? "Une erreur est survenue lors de l'envoi. Veuillez réessayer."
-              : 'An error occurred while submitting. Please try again.')
-        );
-      }
+      setFormError(
+        msg ||
+          (isFr
+            ? "Une erreur est survenue lors de l'initialisation du paiement. Veuillez réessayer."
+            : 'An error occurred while starting payment. Please try again.')
+      );
     } finally {
       setIsSubmitting(false);
     }
   };
 
-  const selectedPaymentLabel =
-    paymentOptions.find((p) => p.id === paymentMethod)?.label || paymentMethod;
-
   const whatsappSummary = isFr
-    ? `Bonjour M. Tchoumi Chilic Vitrice,\n\nJe viens de soumettre une demande d'abonnement sur Tchoumi IA :\n- Nom : ${fullName.trim() || 'Client'}\n- Compte Google à activer : ${verifiedEmail || 'Non connecté'}\n- Téléphone : ${phone.trim() || 'Non précisé'}\n- Formule : ${activePlanDef.name} (${priceLabel})\n- Paiement souhaité : ${selectedPaymentLabel}${notes.trim() ? `\n- Note / Réf : ${notes.trim()}` : ''}${submittedRequestId ? `\n- Référence : ${submittedRequestId}` : ''}\n\nMerci d'activer mon abonnement.`
-    : `Hello Mr. Tchoumi Chilic Vitrice,\n\nI just submitted a Tchoumi AI subscription request:\n- Name: ${fullName.trim() || 'Client'}\n- Google account email to activate: ${verifiedEmail || 'Not signed in'}\n- Phone: ${phone.trim() || 'Not specified'}\n- Plan: ${activePlanDef.name} (${priceLabel})\n- Preferred payment: ${selectedPaymentLabel}${notes.trim() ? `\n- Note / Ref: ${notes.trim()}` : ''}${submittedRequestId ? `\n- Reference: ${submittedRequestId}` : ''}\n\nPlease activate my subscription.`;
+    ? `Bonjour M. Tchoumi Chilic Vitrice,\n\nJe souhaite souscrire à un abonnement sur Tchoumi IA :\n- Nom : ${fullName.trim() || 'Client'}\n- Compte Google à activer : ${verifiedEmail || 'Non connecté'}\n- Pays : ${selectedCountry.nameFr} (${selectedCountry.dial})\n- Téléphone : ${phone.trim() || 'Non précisé'}\n- Formule : ${activePlanDef.name} (${priceLabel})\n\nMerci.`
+    : `Hello Mr. Tchoumi Chilic Vitrice,\n\nI would like to subscribe to Tchoumi AI:\n- Name: ${fullName.trim() || 'Client'}\n- Google account email to activate: ${verifiedEmail || 'Not signed in'}\n- Country: ${selectedCountry.nameEn} (${selectedCountry.dial})\n- Phone: ${phone.trim() || 'Not specified'}\n- Plan: ${activePlanDef.name} (${priceLabel})\n\nThank you.`;
 
   return (
     <AnimatePresence>
@@ -382,8 +321,8 @@ export const SubscriptionRequestModal: React.FC<SubscriptionRequestModalProps> =
               </h1>
               <p className="text-sm text-neutral-400 mt-2 max-w-2xl leading-relaxed">
                 {isFr
-                  ? 'Payez en ligne via Chariow (Mobile Money & Carte bancaire) pour activer votre formule instantanément sur votre adresse Gmail.'
-                  : 'Pay securely online via Chariow (Mobile Money & Card) to activate your plan automatically on your Gmail account.'}
+                  ? 'Payez en ligne en toute sécurité (Mobile Money & Carte bancaire) pour activer votre formule instantanément sur votre adresse Gmail.'
+                  : 'Pay securely online (Mobile Money & Bank Card) to activate your plan automatically on your Gmail account.'}
               </p>
             </div>
 
@@ -460,8 +399,8 @@ export const SubscriptionRequestModal: React.FC<SubscriptionRequestModalProps> =
                       </div>
                       <p className="text-sm text-neutral-300 leading-relaxed">
                         {isFr
-                          ? `Votre paiement a été vérifié auprès de Chariow et activé pour 31 jours sur le compte :`
-                          : `Your payment has been verified with Chariow and activated for 31 days on account:`}
+                          ? `Votre paiement a été vérifié et votre forfait activé pour 31 jours sur le compte :`
+                          : `Your payment has been verified and activated for 31 days on account:`}
                       </p>
                       <p className="font-mono text-sm text-emerald-300 font-medium">
                         {verifiedEmail}
@@ -479,17 +418,18 @@ export const SubscriptionRequestModal: React.FC<SubscriptionRequestModalProps> =
                   <div className="border border-white/15 bg-[#0f1117] p-6 sm:p-8 space-y-6 rounded-none">
                     <div className="space-y-2">
                       <p className="text-xs font-mono text-emerald-400">
-                        CHARIOW CHECKOUT · {activePlanDef.priceFcfa.toLocaleString('fr-FR')} FCFA
+                        {isFr ? 'PAIEMENT SÉCURISÉ' : 'SECURE CHECKOUT'} ·{' '}
+                        {activePlanDef.priceFcfa.toLocaleString('fr-FR')} FCFA
                       </p>
                       <h2 className="text-lg font-semibold text-white">
                         {isFr
-                          ? 'Finaliser votre paiement sur Chariow'
-                          : 'Complete your payment on Chariow'}
+                          ? 'Finaliser votre paiement en ligne'
+                          : 'Complete your online payment'}
                       </h2>
                       <p className="text-sm text-neutral-400 leading-relaxed">
                         {isFr
                           ? `Votre session de paiement sécurisée est prête pour le compte ${verifiedEmail}. Cliquez ci-dessous pour régler par Mobile Money ou Carte bancaire, puis revenez vérifier l'activation.`
-                          : `Your secure checkout session is ready for ${verifiedEmail}. Click below to pay via Mobile Money or Card, then return to verify activation.`}
+                          : `Your secure checkout session is ready for ${verifiedEmail}. Click below to pay via Mobile Money or Bank Card, then return to verify activation.`}
                       </p>
                     </div>
 
@@ -501,17 +441,17 @@ export const SubscriptionRequestModal: React.FC<SubscriptionRequestModalProps> =
                         className="flex-1 py-3 px-5 bg-white hover:bg-neutral-200 text-black font-semibold text-sm flex items-center justify-center gap-2 transition-colors rounded-none"
                       >
                         <span>
-                          {isFr ? 'Ouvrir la page de paiement Chariow' : 'Open Chariow payment page'}
+                          {isFr ? 'Ouvrir la page de paiement' : 'Open payment page'}
                         </span>
                         <ExternalLink size={15} />
                       </a>
                       <button
                         type="button"
-                        disabled={isVerifyingChariow}
-                        onClick={() => handleVerifyPendingChariow()}
+                        disabled={isVerifyingPayment}
+                        onClick={() => handleVerifyPendingPayment()}
                         className="py-3 px-5 border border-emerald-500/40 bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-300 text-sm font-medium flex items-center justify-center gap-2 transition-colors cursor-pointer rounded-none"
                       >
-                        {isVerifyingChariow ? (
+                        {isVerifyingPayment ? (
                           <Loader2 size={15} className="animate-spin" />
                         ) : (
                           <RefreshCw size={15} />
@@ -527,80 +467,6 @@ export const SubscriptionRequestModal: React.FC<SubscriptionRequestModalProps> =
                       </div>
                     )}
                   </div>
-                ) : submittedRequestId ? (
-                  <div className="space-y-6">
-                    <div className="p-5 border border-emerald-500/40 bg-emerald-500/[0.08] flex items-start gap-3.5 rounded-none">
-                      <CheckCircle2 size={20} className="text-emerald-400 shrink-0 mt-0.5" />
-                      <div className="space-y-1.5">
-                        <h2 className="text-base font-semibold text-white">
-                          {isFr
-                            ? 'Demande enregistrée avec succès'
-                            : 'Request submitted successfully'}
-                        </h2>
-                        <p className="text-sm text-neutral-300 leading-relaxed">
-                          {isFr
-                            ? `Votre demande pour le ${activePlanDef.name} a été transmise. Dès validation du paiement, l'accès sera activé sur le compte :`
-                            : `Your request for ${activePlanDef.name} has been sent. Once verified, access will be activated on:`}
-                        </p>
-                        <p className="font-mono text-sm text-emerald-300 font-medium pt-0.5">
-                          {verifiedEmail}
-                        </p>
-                      </div>
-                    </div>
-
-                    {/* Structured Summary Table */}
-                    <div className="border border-white/12 bg-[#0f1117] divide-y divide-white/10 rounded-none">
-                      <div className="px-4 py-3 flex items-center justify-between gap-4 text-sm">
-                        <span className="text-neutral-400">{isFr ? 'Formule' : 'Plan'}</span>
-                        <span className="font-medium text-white tabular-nums">
-                          {activePlanDef.name} · {priceLabel}
-                        </span>
-                      </div>
-                      <div className="px-4 py-3 flex items-center justify-between gap-4 text-sm">
-                        <span className="text-neutral-400">{isFr ? 'Nom complet' : 'Full name'}</span>
-                        <span className="font-medium text-white">{fullName.trim()}</span>
-                      </div>
-                      <div className="px-4 py-3 flex items-center justify-between gap-4 text-sm">
-                        <span className="text-neutral-400">{isFr ? 'Compte Gmail' : 'Gmail account'}</span>
-                        <span className="font-mono text-neutral-200">{verifiedEmail}</span>
-                      </div>
-                      <div className="px-4 py-3 flex items-center justify-between gap-4 text-sm">
-                        <span className="text-neutral-400">{isFr ? 'Téléphone' : 'Phone'}</span>
-                        <span className="font-mono text-neutral-200">{phone.trim()}</span>
-                      </div>
-                      <div className="px-4 py-3 flex items-center justify-between gap-4 text-sm">
-                        <span className="text-neutral-400">{isFr ? 'Paiement' : 'Payment'}</span>
-                        <span className="text-neutral-200">{selectedPaymentLabel}</span>
-                      </div>
-                      <div className="px-4 py-3 flex items-center justify-between gap-4 text-sm">
-                        <span className="text-neutral-400">{isFr ? 'Référence' : 'Reference'}</span>
-                        <span className="font-mono text-xs text-neutral-300">{submittedRequestId}</span>
-                      </div>
-                    </div>
-
-                    <div className="flex flex-col sm:flex-row gap-3 pt-1">
-                      <a
-                        href={`https://wa.me/237677201028?text=${encodeURIComponent(whatsappSummary)}`}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="flex-1 inline-flex items-center justify-center gap-2 py-3 px-5 bg-[#16a34a] hover:bg-[#15803d] text-white font-medium text-sm transition-colors rounded-none whitespace-nowrap"
-                      >
-                        <MessageSquare size={16} />
-                        <span>
-                          {isFr
-                            ? 'Confirmer sur WhatsApp (optionnel)'
-                            : 'Confirm on WhatsApp (optional)'}
-                        </span>
-                      </a>
-                      <button
-                        type="button"
-                        onClick={onClose}
-                        className="py-3 px-6 border border-white/15 bg-transparent hover:bg-white/[0.06] text-neutral-200 text-sm font-medium transition-colors cursor-pointer rounded-none whitespace-nowrap"
-                      >
-                        {isFr ? 'Retour à Tchoumi IA' : 'Back to Tchoumi AI'}
-                      </button>
-                    </div>
-                  </div>
                 ) : (
                   <form onSubmit={handleSubmit} className="space-y-6">
                     {pendingCheckout && pendingCheckout.email === verifiedEmail && (
@@ -608,8 +474,8 @@ export const SubscriptionRequestModal: React.FC<SubscriptionRequestModalProps> =
                         <div className="space-y-0.5 text-xs">
                           <p className="font-semibold text-amber-200">
                             {isFr
-                              ? `Paiement Chariow en attente (${getPlanById(pendingCheckout.plan).name})`
-                              : `Pending Chariow payment (${getPlanById(pendingCheckout.plan).name})`}
+                              ? `Paiement en attente (${getPlanById(pendingCheckout.plan).name})`
+                              : `Pending payment (${getPlanById(pendingCheckout.plan).name})`}
                           </p>
                           <p className="text-neutral-300">
                             {isFr
@@ -619,11 +485,11 @@ export const SubscriptionRequestModal: React.FC<SubscriptionRequestModalProps> =
                         </div>
                         <button
                           type="button"
-                          disabled={isVerifyingChariow}
-                          onClick={() => handleVerifyPendingChariow(pendingCheckout)}
+                          disabled={isVerifyingPayment}
+                          onClick={() => handleVerifyPendingPayment(pendingCheckout)}
                           className="px-4 py-2 bg-white hover:bg-neutral-200 text-black font-semibold text-xs flex items-center gap-1.5 transition-colors cursor-pointer shrink-0 rounded-none"
                         >
-                          {isVerifyingChariow ? (
+                          {isVerifyingPayment ? (
                             <Loader2 size={13} className="animate-spin" />
                           ) : (
                             <RefreshCw size={13} />
@@ -715,7 +581,36 @@ export const SubscriptionRequestModal: React.FC<SubscriptionRequestModalProps> =
                       />
                     </div>
 
-                    {/* Phone / WhatsApp */}
+                    {/* Country Selector */}
+                    <div className="space-y-1.5">
+                      <label
+                        htmlFor="sub-country"
+                        className="block text-xs font-medium text-neutral-300"
+                      >
+                        {isFr ? 'Pays' : 'Country'} <span className="text-red-400">*</span>
+                      </label>
+                      <select
+                        id="sub-country"
+                        value={selectedCountryIso}
+                        onChange={(e) => {
+                          setSelectedCountryIso(e.target.value);
+                          setFormError(null);
+                        }}
+                        className="w-full px-3.5 py-2.5 bg-[#0f1117] border border-white/15 focus:border-white text-sm text-white outline-none transition-colors rounded-none cursor-pointer"
+                      >
+                        {sortedCountries.map((country) => (
+                          <option
+                            key={country.iso}
+                            value={country.iso}
+                            className="bg-[#0f1117] text-white"
+                          >
+                            {country.flag} {isFr ? country.nameFr : country.nameEn} ({country.dial})
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    {/* Phone / WhatsApp validated against selected country */}
                     <div className="space-y-1.5">
                       <label
                         htmlFor="sub-phone"
@@ -724,97 +619,138 @@ export const SubscriptionRequestModal: React.FC<SubscriptionRequestModalProps> =
                         {isFr ? 'Numéro WhatsApp / Téléphone' : 'WhatsApp / Phone number'}{' '}
                         <span className="text-red-400">*</span>
                       </label>
-                      <input
-                        id="sub-phone"
-                        type="tel"
-                        required
-                        value={phone}
-                        onChange={(e) => setPhone(e.target.value)}
-                        placeholder="+237 6XX XX XX XX"
-                        className="w-full px-3.5 py-2.5 bg-[#0f1117] border border-white/15 focus:border-white text-sm text-white font-mono placeholder-neutral-500 outline-none transition-colors rounded-none"
-                      />
-                    </div>
-
-                    {/* Payment Method */}
-                    <div className="space-y-2">
-                      <label className="block text-xs font-medium text-neutral-300">
-                        {isFr ? 'Moyen de paiement' : 'Payment method'}
-                      </label>
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                        {paymentOptions.map((opt) => {
-                          const isSelected = paymentMethod === opt.id;
-                          const isChariowOpt = opt.id === 'chariow';
-                          return (
-                            <button
-                              key={opt.id}
-                              type="button"
-                              onClick={() => setPaymentMethod(opt.id)}
-                              className={cn(
-                                'px-3.5 py-2.5 border text-xs font-medium transition-colors cursor-pointer text-left flex flex-col gap-1 rounded-none',
-                                isChariowOpt && 'sm:col-span-2',
-                                isSelected
-                                  ? 'bg-white/[0.08] border-white text-white'
-                                  : 'bg-[#0f1117] border-white/12 text-neutral-400 hover:text-neutral-200 hover:border-white/30'
-                              )}
-                            >
-                              <div className="flex items-center justify-between gap-2 w-full">
-                                <span className="font-semibold">{opt.label}</span>
-                                <div className="flex items-center gap-2 shrink-0">
-                                  {isChariowOpt && (
-                                    <span
-                                      className={cn(
-                                        'text-[10px] font-mono px-1.5 py-0.5 border rounded-none',
-                                        chariowConfig.enabled
-                                          ? 'border-emerald-500/40 text-emerald-300 bg-emerald-500/10'
-                                          : 'border-amber-500/40 text-amber-300 bg-amber-500/10'
-                                      )}
-                                    >
-                                      {chariowConfig.enabled
-                                        ? 'ACTIF'
-                                        : isFr
-                                          ? 'CLÉ REQUISE'
-                                          : 'KEY NEEDED'}
-                                    </span>
-                                  )}
-                                  {isSelected && <Check size={13} className="text-white shrink-0" />}
-                                </div>
-                              </div>
-                              {opt.hint && (
-                                <span className="text-[11px] text-neutral-400 font-normal">
-                                  {opt.hint}
-                                </span>
-                              )}
-                            </button>
-                          );
-                        })}
-                      </div>
-                    </div>
-
-                    {/* Optional Notes */}
-                    {paymentMethod !== 'chariow' && (
-                      <div className="space-y-1.5">
-                        <label
-                          htmlFor="sub-notes"
-                          className="block text-xs font-medium text-neutral-300"
-                        >
-                          {isFr
-                            ? 'Message ou référence de transaction (optionnel)'
-                            : 'Message or payment reference (optional)'}
-                        </label>
-                        <textarea
-                          id="sub-notes"
-                          rows={3}
-                          value={notes}
-                          onChange={(e) => setNotes(e.target.value)}
-                          placeholder={
-                            isFr
-                              ? 'Ex : ID de transaction ou précision sur votre demande...'
-                              : 'Ex: Transaction ID or details about your request...'
-                          }
-                          className="w-full px-3.5 py-2.5 bg-[#0f1117] border border-white/15 focus:border-white text-sm text-white placeholder-neutral-500 outline-none resize-none transition-colors rounded-none"
+                      <div className="flex items-stretch border border-white/15 focus-within:border-white bg-[#0f1117] transition-colors rounded-none">
+                        <span className="inline-flex items-center gap-1.5 px-3 bg-white/[0.04] border-r border-white/15 text-xs font-mono text-neutral-200 whitespace-nowrap shrink-0 select-none">
+                          <span>{selectedCountry.flag}</span>
+                          <span>{selectedCountry.dial}</span>
+                        </span>
+                        <input
+                          id="sub-phone"
+                          type="tel"
+                          inputMode="tel"
+                          required
+                          value={phone}
+                          onChange={(e) => {
+                            setPhone(e.target.value);
+                            if (formError) setFormError(null);
+                          }}
+                          placeholder={selectedCountry.example}
+                          className="w-full px-3.5 py-2.5 bg-transparent text-sm text-white font-mono placeholder-neutral-500 outline-none rounded-none"
                         />
                       </div>
-                    )}
+                      <p className="text-[11px] text-neutral-500">
+                        {isFr
+                          ? `Format attendu pour ${selectedCountry.nameFr} : ${selectedCountry.dial} ${selectedCountry.example}`
+                          : `Expected format for ${selectedCountry.nameEn}: ${selectedCountry.dial} ${selectedCountry.example}`}
+                      </p>
+                    </div>
+
+                    {/* Accepted Payment Methods (Icons only, no selection required) */}
+                    <div className="space-y-2">
+                      <p className="text-xs font-medium text-neutral-300">
+                        {isFr ? 'Moyens de paiement acceptés' : 'Accepted payment methods'}
+                      </p>
+                      <div className="flex flex-wrap items-center gap-2.5 p-3 border border-white/12 bg-[#0f1117] rounded-none">
+                        {/* Orange Money */}
+                        <div
+                          className="inline-flex items-center gap-1.5 px-2.5 py-1.5 border border-white/10 bg-black/30 rounded-none"
+                          title="Orange Money"
+                        >
+                          <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+                            <rect width="24" height="24" rx="4" fill="#FF7900" />
+                            <path
+                              d="M6 12h7l-2.5-2.5M18 12h-7l2.5 2.5"
+                              stroke="#FFFFFF"
+                              strokeWidth="2"
+                              strokeLinecap="round"
+                              strokeLinejoin="round"
+                              fill="none"
+                            />
+                          </svg>
+                          <span className="text-[11px] font-medium text-neutral-200">
+                            Orange Money
+                          </span>
+                        </div>
+
+                        {/* MTN MoMo */}
+                        <div
+                          className="inline-flex items-center gap-1.5 px-2.5 py-1.5 border border-white/10 bg-black/30 rounded-none"
+                          title="MTN MoMo"
+                        >
+                          <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+                            <rect width="24" height="24" rx="4" fill="#FFCC00" />
+                            <text
+                              x="12"
+                              y="15"
+                              textAnchor="middle"
+                              fontSize="7.5"
+                              fontWeight="800"
+                              fill="#003E7E"
+                              fontFamily="sans-serif"
+                            >
+                              MTN
+                            </text>
+                          </svg>
+                          <span className="text-[11px] font-medium text-neutral-200">MTN MoMo</span>
+                        </div>
+
+                        {/* Wave */}
+                        <div
+                          className="inline-flex items-center gap-1.5 px-2.5 py-1.5 border border-white/10 bg-black/30 rounded-none"
+                          title="Wave"
+                        >
+                          <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+                            <rect width="24" height="24" rx="4" fill="#1DC8FF" />
+                            <path
+                              d="M7 14c1.5-4 3.5-5 5-5s3.5 1 5 5"
+                              stroke="#0F172A"
+                              strokeWidth="2.2"
+                              strokeLinecap="round"
+                              fill="none"
+                            />
+                            <circle cx="12" cy="14" r="1.5" fill="#0F172A" />
+                          </svg>
+                          <span className="text-[11px] font-medium text-neutral-200">Wave</span>
+                        </div>
+
+                        {/* Visa */}
+                        <div
+                          className="inline-flex items-center gap-1.5 px-2.5 py-1.5 border border-white/10 bg-black/30 rounded-none"
+                          title="Visa"
+                        >
+                          <svg className="w-7 h-4 shrink-0" viewBox="0 0 36 20" aria-hidden="true">
+                            <rect width="36" height="20" rx="3" fill="#1A1F71" />
+                            <text
+                              x="18"
+                              y="13.5"
+                              textAnchor="middle"
+                              fontSize="9"
+                              fontWeight="800"
+                              fontStyle="italic"
+                              fill="#FFFFFF"
+                              fontFamily="sans-serif"
+                            >
+                              VISA
+                            </text>
+                          </svg>
+                          <span className="text-[11px] font-medium text-neutral-200">Visa</span>
+                        </div>
+
+                        {/* Mastercard */}
+                        <div
+                          className="inline-flex items-center gap-1.5 px-2.5 py-1.5 border border-white/10 bg-black/30 rounded-none"
+                          title="Mastercard"
+                        >
+                          <svg className="w-6 h-4 shrink-0" viewBox="0 0 28 18" aria-hidden="true">
+                            <circle cx="10" cy="9" r="7" fill="#EB001B" />
+                            <circle cx="18" cy="9" r="7" fill="#F79E1B" fillOpacity="0.9" />
+                          </svg>
+                          <span className="text-[11px] font-medium text-neutral-200">
+                            Mastercard
+                          </span>
+                        </div>
+                      </div>
+                    </div>
 
                     {formError && (
                       <div className="p-4 border border-red-500/40 bg-red-500/10 text-xs text-red-200 flex items-start gap-2.5 rounded-none">
@@ -852,24 +788,16 @@ export const SubscriptionRequestModal: React.FC<SubscriptionRequestModalProps> =
                           <>
                             <Loader2 size={16} className="animate-spin" />
                             <span>
-                              {paymentMethod === 'chariow'
-                                ? isFr
-                                  ? 'Ouverture de Chariow...'
-                                  : 'Opening Chariow...'
-                                : isFr
-                                  ? 'Envoi en cours...'
-                                  : 'Submitting...'}
+                              {isFr
+                                ? 'Ouverture du paiement...'
+                                : 'Opening checkout...'}
                             </span>
                           </>
                         ) : (
                           <span>
-                            {paymentMethod === 'chariow'
-                              ? isFr
-                                ? `Payer ${activePlanDef.priceFcfa.toLocaleString('fr-FR')} FCFA avec Chariow`
-                                : `Pay ${activePlanDef.priceFcfa.toLocaleString('en-US')} FCFA with Chariow`
-                              : isFr
-                                ? 'Envoyer la demande manuelle'
-                                : 'Submit manual request'}
+                            {isFr
+                              ? `Payer ${activePlanDef.priceFcfa.toLocaleString('fr-FR')} FCFA maintenant`
+                              : `Pay ${activePlanDef.priceFcfa.toLocaleString('en-US')} FCFA now`}
                           </span>
                         )}
                       </button>
@@ -923,7 +851,7 @@ export const SubscriptionRequestModal: React.FC<SubscriptionRequestModalProps> =
 
                 <div className="border-t border-white/10 pt-5 space-y-2">
                   <p className="text-xs font-medium text-neutral-300">
-                    {isFr ? 'Activation automatique Chariow' : 'Chariow automatic activation'}
+                    {isFr ? 'Activation automatique immédiate' : 'Instant automatic activation'}
                   </p>
                   <ol className="space-y-1.5 text-xs text-neutral-400 leading-relaxed">
                     <li>
@@ -935,8 +863,8 @@ export const SubscriptionRequestModal: React.FC<SubscriptionRequestModalProps> =
                     <li>
                       <span className="font-mono text-neutral-300 mr-1.5">02.</span>
                       {isFr
-                        ? 'Réglez par Mobile Money (OM/MTN/Wave) ou Carte sur Chariow.'
-                        : 'Pay via Mobile Money or Card on Chariow.'}
+                        ? 'Réglez par Mobile Money (OM, MTN, Wave) ou Carte bancaire (Visa / Mastercard).'
+                        : 'Pay via Mobile Money or Bank Card (Visa / Mastercard).'}
                     </li>
                     <li>
                       <span className="font-mono text-neutral-300 mr-1.5">03.</span>

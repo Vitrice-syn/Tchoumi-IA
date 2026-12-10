@@ -464,8 +464,8 @@ export default function App() {
             const activatedName = getPlanById(result.subscriptionProof.plan).name;
             setPaymentBanner(
               settings.language === 'en'
-                ? `Chariow payment confirmed! ${activatedName} is now active on ${user.email}.`
-                : `Paiement Chariow confirmé ! Votre ${activatedName} est maintenant actif sur ${user.email}.`
+                ? `Payment confirmed! ${activatedName} is now active on ${user.email}.`
+                : `Paiement confirmé ! Votre ${activatedName} est maintenant actif sur ${user.email}.`
             );
           } else if (!cancelled && isChariowReturn) {
             setRequestedUpgradePlan(pending.plan);

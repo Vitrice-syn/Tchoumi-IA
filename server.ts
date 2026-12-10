@@ -233,10 +233,35 @@ const DIAL_TO_ISO_COUNTRY: Array<{ dial: string; iso: string }> = [
   { dial: "+1", iso: "US" },
 ];
 
-function parsePhoneForChariow(rawPhone: string): { number: string; country_code: string } {
+function parsePhoneForChariow(
+  rawPhone: string,
+  countryCodeOverride?: string
+): { number: string; country_code: string } {
   const trimmed = rawPhone.trim();
   const compact = trimmed.replace(/[\s\-().]/g, "");
   const normalizedPlus = compact.startsWith("00") ? `+${compact.slice(2)}` : compact;
+  const cleanOverride =
+    typeof countryCodeOverride === "string" && /^[A-Z]{2}$/.test(countryCodeOverride.trim().toUpperCase())
+      ? countryCodeOverride.trim().toUpperCase()
+      : null;
+
+  if (cleanOverride) {
+    const matchedDial = DIAL_TO_ISO_COUNTRY.find((entry) => entry.iso === cleanOverride)?.dial;
+    let digits = normalizedPlus.replace(/[^\d]/g, "");
+    if (matchedDial) {
+      const dialDigits = matchedDial.slice(1);
+      if (normalizedPlus.startsWith(matchedDial)) {
+        digits = normalizedPlus.slice(matchedDial.length).replace(/[^\d]/g, "");
+      } else if (digits.startsWith(dialDigits) && digits.length >= dialDigits.length + 6) {
+        digits = digits.slice(dialDigits.length);
+      }
+    }
+    const cleanRest =
+      cleanOverride === "FR" && digits.startsWith("0") && digits.length === 10
+        ? digits.slice(1)
+        : digits;
+    return { country_code: cleanOverride, number: cleanRest };
+  }
 
   for (const { dial, iso } of DIAL_TO_ISO_COUNTRY) {
     if (normalizedPlus.startsWith(dial)) {
@@ -312,12 +337,11 @@ app.post("/api/payments/chariow/create-checkout", async (req, res) => {
   const cfg = getChariowConfig();
   if (!cfg.enabled) {
     return res.status(503).json({
-      error:
-        "Chariow n'est pas encore configuré sur le serveur (variable CHARIOW_API_KEY manquante).",
+      error: "Le service de paiement en ligne n'est pas encore configuré sur le serveur.",
     });
   }
 
-  const { plan, fullName, phone, returnOrigin } = req.body ?? {};
+  const { plan, fullName, phone, countryCode, returnOrigin } = req.body ?? {};
   if (plan !== "plus" && plan !== "pro" && plan !== "ultra") {
     return res.status(400).json({ error: "Formule d'abonnement invalide." });
   }
@@ -325,22 +349,35 @@ app.post("/api/payments/chariow/create-checkout", async (req, res) => {
   const planDef = TCHOUMI_PLANS.find((p) => p.id === plan);
   const productId = CHARIOW_PRODUCTS[plan];
   if (!planDef || planDef.priceFcfa <= 0 || !productId) {
-    return res.status(400).json({ error: "Produit Chariow introuvable pour cette formule." });
+    return res.status(400).json({ error: "Offre de paiement introuvable pour cette formule." });
   }
 
   const cleanName = typeof fullName === "string" ? fullName.trim().slice(0, 120) : "";
   const cleanPhone = typeof phone === "string" ? phone.trim().slice(0, 40) : "";
+  const cleanCountryCode =
+    typeof countryCode === "string" && /^[A-Z]{2}$/.test(countryCode.trim().toUpperCase())
+      ? countryCode.trim().toUpperCase()
+      : undefined;
   if (cleanName.length < 2) {
     return res.status(400).json({ error: "Veuillez saisir votre nom complet." });
   }
-  if (cleanPhone.length < 6) {
+  if (cleanPhone.length < 5) {
     return res.status(400).json({ error: "Veuillez saisir un numéro de téléphone valide." });
   }
 
   const nameParts = cleanName.split(/\s+/).filter(Boolean);
   const firstName = nameParts[0] || "Client";
   const lastName = nameParts.slice(1).join(" ") || firstName;
-  const parsedPhone = parsePhoneForChariow(cleanPhone);
+  const parsedPhone = parsePhoneForChariow(cleanPhone, cleanCountryCode);
+  if (
+    parsedPhone.number.length < 5 ||
+    parsedPhone.number.length > 15 ||
+    /^(\d)\1+$/.test(parsedPhone.number)
+  ) {
+    return res.status(400).json({
+      error: "Numéro de téléphone invalide pour le pays sélectionné.",
+    });
+  }
 
   const requestId = `req_${Date.now()}_${crypto.randomBytes(4).toString("hex")}`;
   const origin = normalizeReturnOrigin(returnOrigin);
@@ -401,11 +438,11 @@ app.post("/api/payments/chariow/create-checkout", async (req, res) => {
         jsonBody?.message ||
         jsonBody?.error ||
         (step === "already_purchased"
-          ? "Ce produit a déjà été acheté pour cet e-mail sur Chariow."
-          : `Chariow HTTP ${chariowResp.status}`);
+          ? "Ce forfait a déjà été activé pour cet e-mail."
+          : `HTTP ${chariowResp.status}`);
       console.warn("[Chariow] create-checkout failed:", chariowResp.status, jsonBody);
       return res.status(502).json({
-        error: `Impossible d'initialiser le paiement Chariow (${String(apiMsg)}).`,
+        error: `Impossible d'initialiser le paiement en ligne (${String(apiMsg)}).`,
       });
     }
 
@@ -413,10 +450,10 @@ app.post("/api/payments/chariow/create-checkout", async (req, res) => {
     try {
       parsedCheckout = new URL(rawCheckoutUrl);
     } catch {
-      return res.status(502).json({ error: "URL de paiement Chariow invalide." });
+      return res.status(502).json({ error: "URL de paiement en ligne invalide." });
     }
     if (parsedCheckout.protocol !== "https:") {
-      return res.status(502).json({ error: "URL de paiement Chariow non sécurisée." });
+      return res.status(502).json({ error: "URL de paiement en ligne non sécurisée." });
     }
 
     const sessionSaleId = saleId || requestId;
@@ -442,7 +479,7 @@ app.post("/api/payments/chariow/create-checkout", async (req, res) => {
   } catch (err) {
     console.error("[Chariow] create-checkout exception:", err);
     return res.status(502).json({
-      error: "Erreur de connexion avec la passerelle Chariow. Veuillez réessayer.",
+      error: "Erreur de connexion avec la passerelle de paiement. Veuillez réessayer.",
     });
   }
 });
@@ -479,7 +516,7 @@ app.post("/api/payments/chariow/verify", async (req, res) => {
 
   const cfg = getChariowConfig();
   if (!cfg.enabled) {
-    return res.status(503).json({ error: "Passerelle Chariow non configurée." });
+    return res.status(503).json({ error: "Passerelle de paiement non configurée." });
   }
 
   const candidateSaleIds: string[] = [];

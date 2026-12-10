@@ -143,9 +143,8 @@ export const FounderAdminDashboard: React.FC<FounderAdminDashboardProps> = ({
   const paymentLabel = (method?: string) => {
     switch (method) {
       case 'chariow':
-        return 'Chariow (En ligne)';
       case 'saspay':
-        return 'SasPay (En ligne)';
+        return isFr ? 'Paiement en ligne' : 'Online payment';
       case 'orange_money':
         return 'Orange Money';
       case 'mtn_momo':
