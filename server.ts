@@ -57,6 +57,11 @@ function getServerGeminiApiKey(): string {
   return raw.trim().replace(/^["']|["']$/g, "");
 }
 
+function getServerGroqApiKey(): string {
+  const raw = process.env.GROQ_API_KEY || "";
+  return raw.trim().replace(/^["']|["']$/g, "");
+}
+
 function createGeminiClient(): GoogleGenAI {
   return new GoogleGenAI({
     apiKey: getServerGeminiApiKey(),
@@ -85,14 +90,16 @@ app.get("/api/health", (_req, res) => {
   res.json({
     status: "ok",
     timestamp: Date.now(),
-    hasServerKey: !!getServerGeminiApiKey(),
+    hasServerKey: Boolean(getServerGeminiApiKey() || getServerGroqApiKey()),
+    hasGroqFallback: Boolean(getServerGroqApiKey()),
   });
 });
 
 // API Config Check (Allows client to know if server key is available)
 app.get("/api/config", (_req, res) => {
   res.json({
-    hasServerApiKey: !!getServerGeminiApiKey(),
+    hasServerApiKey: Boolean(getServerGeminiApiKey() || getServerGroqApiKey()),
+    hasGroqFallback: Boolean(getServerGroqApiKey()),
     defaultModel: "gemini-4-hydrogen",
   });
 });
@@ -859,13 +866,325 @@ function getFriendlyErrorMessage(err: unknown): string {
   return innerDetail || errMsg || "Une erreur inattendue est survenue lors de la génération.";
 }
 
-// API Chat Endpoint with Server-Sent Events (SSE) Streaming & Fallback handling
+function buildGroqMessages(
+  recentMessages: any[],
+  systemInstruction: string,
+  includeImages: boolean
+): Array<{ role: "system" | "user" | "assistant"; content: string | Array<Record<string, unknown>> }> {
+  const result: Array<{
+    role: "system" | "user" | "assistant";
+    content: string | Array<Record<string, unknown>>;
+  }> = [{ role: "system", content: systemInstruction }];
+
+  for (const m of recentMessages) {
+    const role: "user" | "assistant" = m?.role === "user" ? "user" : "assistant";
+    const textChunks: string[] = [];
+    const imageParts: Array<{ type: "image_url"; image_url: { url: string } }> = [];
+
+    if (m?.attachments && Array.isArray(m.attachments)) {
+      for (const att of m.attachments) {
+        if (!att || typeof att !== "object") continue;
+        const rawBase64 =
+          typeof att.base64 === "string"
+            ? att.base64
+            : typeof att.dataUrl === "string" && att.dataUrl.includes(",")
+              ? att.dataUrl.split(",")[1]
+              : undefined;
+        const mime = String(att.mimeType || att.type || "image/jpeg");
+
+        if (rawBase64) {
+          if (mime.startsWith("image/")) {
+            if (includeImages && role === "user") {
+              imageParts.push({
+                type: "image_url",
+                image_url: { url: `data:${mime};base64,${rawBase64}` },
+              });
+            } else {
+              textChunks.push(`[Image jointe : ${String(att.name || "image")}]`);
+            }
+          } else if (mime.startsWith("text/")) {
+            try {
+              const decodedText = Buffer.from(rawBase64, "base64").toString("utf-8");
+              if (decodedText.trim()) {
+                textChunks.push(
+                  `[Fichier joint : ${String(att.name || "document.txt")}]\n${decodedText.slice(0, 12000)}`
+                );
+              }
+            } catch {
+              // ignore malformed text base64
+            }
+          } else {
+            textChunks.push(`[Pièce jointe : ${String(att.name || mime)}]`);
+          }
+        }
+      }
+    }
+
+    if (typeof m?.content === "string" && m.content.trim()) {
+      textChunks.push(m.content);
+    }
+
+    const combinedText = textChunks.join("\n\n").trim() || " ";
+    if (imageParts.length > 0 && role === "user") {
+      result.push({
+        role,
+        content: [{ type: "text", text: combinedText }, ...imageParts],
+      });
+    } else {
+      result.push({
+        role,
+        content: combinedText,
+      });
+    }
+  }
+
+  return result;
+}
+
+async function tryGroqChatFallback(params: {
+  groqKey: string;
+  recentMessages: any[];
+  fullInstruction: string;
+  primaryBackendModel: string;
+  enableThoughts: boolean;
+  res: express.Response;
+  isClientClosedFn: () => boolean;
+}): Promise<{ ok: boolean; error?: string }> {
+  const {
+    groqKey,
+    recentMessages,
+    fullInstruction,
+    primaryBackendModel,
+    enableThoughts,
+    res,
+    isClientClosedFn,
+  } = params;
+
+  const hasImages = recentMessages.some(
+    (m) =>
+      m?.role === "user" &&
+      Array.isArray(m?.attachments) &&
+      m.attachments.some((att: any) =>
+        String(att?.mimeType || att?.type || "").startsWith("image/")
+      )
+  );
+
+  const groqModelCandidates: Array<{ id: string; supportsImages: boolean; supportsReasoningFormat: boolean }> =
+    hasImages
+      ? [
+          { id: "qwen/qwen3.8-27b", supportsImages: true, supportsReasoningFormat: false },
+          {
+            id: "meta-llama/llama-4-scout-17b-16e-instruct",
+            supportsImages: true,
+            supportsReasoningFormat: false,
+          },
+          { id: "openai/gpt-oss-120b", supportsImages: false, supportsReasoningFormat: true },
+        ]
+      : primaryBackendModel === "gemini-4-hydrogen" || enableThoughts
+        ? [
+            { id: "openai/gpt-oss-120b", supportsImages: false, supportsReasoningFormat: true },
+            { id: "qwen/qwen3.8-27b", supportsImages: false, supportsReasoningFormat: false },
+            { id: "llama-3.3-70b-versatile", supportsImages: false, supportsReasoningFormat: false },
+            { id: "openai/gpt-oss-20b", supportsImages: false, supportsReasoningFormat: true },
+          ]
+        : [
+            { id: "openai/gpt-oss-20b", supportsImages: false, supportsReasoningFormat: true },
+            { id: "openai/gpt-oss-120b", supportsImages: false, supportsReasoningFormat: true },
+            { id: "llama-3.3-70b-versatile", supportsImages: false, supportsReasoningFormat: false },
+          ];
+
+  let lastGroqErr = "Groq fallback failed";
+
+  for (const candidate of groqModelCandidates) {
+    if (isClientClosedFn()) return { ok: false };
+
+    const groqMessages = buildGroqMessages(
+      recentMessages,
+      fullInstruction,
+      candidate.supportsImages
+    );
+
+    const requestBody: Record<string, unknown> = {
+      model: candidate.id,
+      messages: groqMessages,
+      stream: true,
+      max_completion_tokens: 3072,
+    };
+
+    if (candidate.supportsReasoningFormat) {
+      requestBody.reasoning_format = enableThoughts ? "parsed" : "hidden";
+    }
+
+    const controller = new AbortController();
+    const abortOnClose = () => controller.abort();
+    res.once("close", abortOnClose);
+
+    try {
+      const upstream = await fetch("https://api.groq.com/openai/v1/chat/completions", {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${groqKey}`,
+          "Content-Type": "application/json",
+          Accept: "text/event-stream",
+        },
+        body: JSON.stringify(requestBody),
+        signal: controller.signal,
+      });
+
+      if (!upstream.ok || !upstream.body) {
+        const errJson = (await upstream.json().catch(() => ({}))) as Record<string, any>;
+        lastGroqErr =
+          errJson?.error?.message || errJson?.message || `Groq HTTP ${upstream.status}`;
+        console.warn(`[Groq] Model '${candidate.id}' failed (${upstream.status}):`, lastGroqErr);
+        res.off("close", abortOnClose);
+        continue;
+      }
+
+      const reader = upstream.body.getReader();
+      const decoder = new TextDecoder("utf-8");
+      let sseBuffer = "";
+      let emittedText = false;
+      let insideThinkTag = false;
+      let thinkBuffer = "";
+
+      const emitContentWithThinkParsing = (chunkText: string) => {
+        if (!chunkText) return;
+        thinkBuffer += chunkText;
+
+        while (thinkBuffer.length > 0) {
+          if (!insideThinkTag) {
+            const openIdx = thinkBuffer.indexOf("<think>");
+            if (openIdx === -1) {
+              // Hold back trailing partial "<think" prefix if present
+              const lastLt = thinkBuffer.lastIndexOf("<");
+              if (lastLt !== -1 && "<think>".startsWith(thinkBuffer.slice(lastLt))) {
+                const safeOut = thinkBuffer.slice(0, lastLt);
+                if (safeOut) {
+                  emittedText = true;
+                  res.write(`data: ${JSON.stringify({ text: safeOut })}\n\n`);
+                }
+                thinkBuffer = thinkBuffer.slice(lastLt);
+              } else {
+                emittedText = true;
+                res.write(`data: ${JSON.stringify({ text: thinkBuffer })}\n\n`);
+                thinkBuffer = "";
+              }
+              break;
+            }
+            const before = thinkBuffer.slice(0, openIdx);
+            if (before) {
+              emittedText = true;
+              res.write(`data: ${JSON.stringify({ text: before })}\n\n`);
+            }
+            thinkBuffer = thinkBuffer.slice(openIdx + 7);
+            insideThinkTag = true;
+          } else {
+            const closeIdx = thinkBuffer.indexOf("</think>");
+            if (closeIdx === -1) {
+              const lastLt = thinkBuffer.lastIndexOf("<");
+              if (lastLt !== -1 && "</think>".startsWith(thinkBuffer.slice(lastLt))) {
+                const safeThought = thinkBuffer.slice(0, lastLt);
+                if (safeThought && enableThoughts) {
+                  res.write(`data: ${JSON.stringify({ thought: safeThought })}\n\n`);
+                }
+                thinkBuffer = thinkBuffer.slice(lastLt);
+              } else {
+                if (thinkBuffer && enableThoughts) {
+                  res.write(`data: ${JSON.stringify({ thought: thinkBuffer })}\n\n`);
+                }
+                thinkBuffer = "";
+              }
+              break;
+            }
+            const thoughtPart = thinkBuffer.slice(0, closeIdx);
+            if (thoughtPart && enableThoughts) {
+              res.write(`data: ${JSON.stringify({ thought: thoughtPart })}\n\n`);
+            }
+            thinkBuffer = thinkBuffer.slice(closeIdx + 8);
+            insideThinkTag = false;
+          }
+        }
+      };
+
+      while (true) {
+        if (isClientClosedFn()) break;
+        const { value, done } = await reader.read();
+        if (done) break;
+
+        sseBuffer += decoder.decode(value, { stream: true });
+        const lines = sseBuffer.split("\n");
+        sseBuffer = lines.pop() ?? "";
+
+        for (const rawLine of lines) {
+          const line = rawLine.trim();
+          if (!line || !line.startsWith("data:")) continue;
+          const dataPayload = line.slice(5).trim();
+          if (!dataPayload || dataPayload === "[DONE]") continue;
+
+          try {
+            const parsed = JSON.parse(dataPayload);
+            const delta = parsed?.choices?.[0]?.delta;
+            if (!delta) continue;
+
+            const reasoningPart =
+              typeof delta.reasoning === "string"
+                ? delta.reasoning
+                : typeof delta.reasoning_content === "string"
+                  ? delta.reasoning_content
+                  : "";
+            if (reasoningPart && enableThoughts) {
+              res.write(`data: ${JSON.stringify({ thought: reasoningPart })}\n\n`);
+            }
+
+            if (typeof delta.content === "string" && delta.content.length > 0) {
+              emitContentWithThinkParsing(delta.content);
+            }
+          } catch {
+            // ignore partial/malformed JSON chunk
+          }
+        }
+      }
+
+      if (thinkBuffer && !insideThinkTag) {
+        emittedText = true;
+        res.write(`data: ${JSON.stringify({ text: thinkBuffer })}\n\n`);
+        thinkBuffer = "";
+      }
+
+      res.off("close", abortOnClose);
+
+      if (isClientClosedFn()) {
+        if (!res.writableEnded) res.end();
+        return { ok: true };
+      }
+
+      if (!emittedText) {
+        lastGroqErr = `Empty response from Groq model ${candidate.id}`;
+        continue;
+      }
+
+      res.write(`data: [DONE]\n\n`);
+      res.end();
+      return { ok: true };
+    } catch (err: any) {
+      res.off("close", abortOnClose);
+      if (isClientClosedFn()) return { ok: false };
+      lastGroqErr = err?.message || String(err);
+      console.warn(`[Groq] Exception with model '${candidate.id}':`, lastGroqErr);
+    }
+  }
+
+  return { ok: false, error: lastGroqErr };
+}
+
+// API Chat Endpoint with Server-Sent Events (SSE) Streaming & Fallback handling (Gemini -> Groq)
 app.post("/api/chat", async (req, res) => {
   const apiKey = getServerGeminiApiKey();
-  if (!apiKey) {
+  const groqKey = getServerGroqApiKey();
+  if (!apiKey && !groqKey) {
     return res.status(500).json({
       error:
-        "Clé API Gemini non configurée sur le serveur. Ajoutez GEMINI_API_KEY=... dans votre fichier .env (en local) ou dans Settings > Secrets.",
+        "Aucune clé API IA configurée sur le serveur. Ajoutez GEMINI_API_KEY ou GROQ_API_KEY dans votre fichier .env (en local) ou dans Settings > Secrets.",
     });
   }
 
@@ -995,111 +1314,142 @@ app.post("/api/chat", async (req, res) => {
   });
 
   let streamedSuccessfully = false;
+  let emittedAnyChunkToClient = false;
   let lastError: unknown = null;
   const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
-  const ai = createGeminiClient();
+  if (apiKey) {
+    const ai = createGeminiClient();
+    const maxAttemptsPerModel = groqKey ? 1 : 2;
 
-  for (const currentModel of fallbackModels) {
-    if (isClientClosed) break;
-
-    for (let attempt = 0; attempt < 2; attempt++) {
+    for (const currentModel of fallbackModels) {
       if (isClientClosed) break;
 
-      try {
-        if (attempt > 0) {
-          await sleep(600 * Math.pow(2, attempt));
-        }
+      for (let attempt = 0; attempt < maxAttemptsPerModel; attempt++) {
+        if (isClientClosed) break;
 
-        const responseStream = await ai.models.generateContentStream({
-          model: currentModel,
-          contents,
-          config: {
-            systemInstruction: fullInstruction,
-            ...(currentModel === "gemini-4-hydrogen" && enableThoughts
-              ? { thinkingConfig: { includeThoughts: true } }
-              : {}),
-          },
-        });
+        try {
+          if (attempt > 0) {
+            await sleep(600 * Math.pow(2, attempt));
+          }
 
-        let receivedAnyText = false;
-        for await (const chunk of responseStream) {
-          if (isClientClosed) break;
+          const responseStream = await ai.models.generateContentStream({
+            model: currentModel,
+            contents,
+            config: {
+              systemInstruction: fullInstruction,
+              ...(currentModel === "gemini-4-hydrogen" && enableThoughts
+                ? { thinkingConfig: { includeThoughts: true } }
+                : {}),
+            },
+          });
 
-          const parts = chunk.candidates?.[0]?.content?.parts;
-          if (Array.isArray(parts) && parts.length > 0) {
-            for (const part of parts) {
-              const partText = part?.text ?? "";
-              if (!partText) continue;
-              if (part.thought) {
-                res.write(`data: ${JSON.stringify({ thought: partText })}\n\n`);
-              } else {
+          let receivedAnyText = false;
+          for await (const chunk of responseStream) {
+            if (isClientClosed) break;
+
+            const parts = chunk.candidates?.[0]?.content?.parts;
+            if (Array.isArray(parts) && parts.length > 0) {
+              for (const part of parts) {
+                const partText = part?.text ?? "";
+                if (!partText) continue;
+                if (part.thought) {
+                  emittedAnyChunkToClient = true;
+                  res.write(`data: ${JSON.stringify({ thought: partText })}\n\n`);
+                } else {
+                  receivedAnyText = true;
+                  emittedAnyChunkToClient = true;
+                  res.write(`data: ${JSON.stringify({ text: partText })}\n\n`);
+                }
+              }
+            } else {
+              const chunkText = chunk.text ?? "";
+              if (chunkText) {
                 receivedAnyText = true;
-                res.write(`data: ${JSON.stringify({ text: partText })}\n\n`);
+                emittedAnyChunkToClient = true;
+                res.write(`data: ${JSON.stringify({ text: chunkText })}\n\n`);
               }
             }
-          } else {
-            const chunkText = chunk.text ?? "";
-            if (chunkText) {
-              receivedAnyText = true;
-              res.write(`data: ${JSON.stringify({ text: chunkText })}\n\n`);
-            }
           }
-        }
 
-        if (isClientClosed) {
-          if (!res.writableEnded) res.end();
-          return;
-        }
+          if (isClientClosed) {
+            if (!res.writableEnded) res.end();
+            return;
+          }
 
-        if (!receivedAnyText) {
-          throw new Error("Empty response from model");
-        }
+          if (!receivedAnyText) {
+            throw new Error("Empty response from model");
+          }
 
-        streamedSuccessfully = true;
-        res.write(`data: [DONE]\n\n`);
-        res.end();
-        break;
-      } catch (err: unknown) {
-        lastError = err;
-        const errStr = String(err instanceof Error ? err.message : err);
-        console.warn(
-          `[Gemini] Attempt ${attempt + 1} with model '${currentModel}' failed:`,
-          errStr
-        );
+          streamedSuccessfully = true;
+          res.write(`data: [DONE]\n\n`);
+          res.end();
+          break;
+        } catch (err: unknown) {
+          lastError = err;
+          const errStr = String(err instanceof Error ? err.message : err);
+          console.warn(
+            `[Gemini] Attempt ${attempt + 1} with model '${currentModel}' failed:`,
+            errStr
+          );
 
-        if (
-          errStr.includes("503") ||
-          errStr.includes("overloaded") ||
-          errStr.includes("high demand") ||
-          errStr.includes("Service Unavailable")
-        ) {
-          await sleep(800);
-          continue;
-        }
+          if (emittedAnyChunkToClient) {
+            break;
+          }
 
-        if (
-          errStr.includes("API_KEY_INVALID") ||
-          errStr.includes("API key not valid") ||
-          errStr.includes("PERMISSION_DENIED") ||
-          errStr.includes("403")
-        ) {
+          if (
+            !groqKey &&
+            (errStr.includes("503") ||
+              errStr.includes("overloaded") ||
+              errStr.includes("high demand") ||
+              errStr.includes("Service Unavailable"))
+          ) {
+            await sleep(800);
+            continue;
+          }
+
+          if (
+            errStr.includes("API_KEY_INVALID") ||
+            errStr.includes("API key not valid") ||
+            errStr.includes("PERMISSION_DENIED") ||
+            errStr.includes("403")
+          ) {
+            break;
+          }
+
           break;
         }
+      }
 
+      if (streamedSuccessfully || emittedAnyChunkToClient) break;
+      const lastErrStr = String(lastError instanceof Error ? lastError.message : lastError);
+      if (
+        lastErrStr.includes("API_KEY_INVALID") ||
+        lastErrStr.includes("API key not valid") ||
+        lastErrStr.includes("PERMISSION_DENIED") ||
+        lastErrStr.includes("403")
+      ) {
         break;
       }
     }
+  }
 
-    if (streamedSuccessfully) break;
-    const lastErrStr = String(lastError instanceof Error ? lastError.message : lastError);
-    if (
-      lastErrStr.includes("API_KEY_INVALID") ||
-      lastErrStr.includes("API key not valid") ||
-      lastErrStr.includes("PERMISSION_DENIED") ||
-      lastErrStr.includes("403")
-    ) {
-      break;
+  // Automatic Groq Fallback when Gemini is unavailable, rate-limited (429), overloaded (503), or missing
+  if (!streamedSuccessfully && !emittedAnyChunkToClient && !isClientClosed && groqKey) {
+    console.info("[Chat] Falling back to Groq LPU inference...");
+    const groqResult = await tryGroqChatFallback({
+      groqKey,
+      recentMessages,
+      fullInstruction,
+      primaryBackendModel,
+      enableThoughts,
+      res,
+      isClientClosedFn: () => isClientClosed,
+    });
+    if (groqResult.ok) {
+      streamedSuccessfully = true;
+    } else if (!lastError && groqResult.error) {
+      lastError = new Error(groqResult.error);
     }
   }
 
