@@ -619,7 +619,7 @@ export const MessageItem: React.FC<MessageItemProps> = ({
                   ) : (
                     <video
                       ref={videoRef}
-                      src={isSocialDownload ? `${trimmedContent}#t=0.001` : trimmedContent}
+                      src={trimmedContent}
                       controls
                       autoPlay={!isSocialDownload}
                       loop={!isSocialDownload}
@@ -637,7 +637,7 @@ export const MessageItem: React.FC<MessageItemProps> = ({
                       )}
                     />
                   )}
-                  {(isSocialDownload || mediaLoaded) && !mediaError && (
+                  {(isSocialDownload || (mediaLoaded && !mediaError)) && (
                     <div className="p-3 bg-[#0c0d14] border-t border-white/10 flex items-center justify-between gap-2">
                       <span className="text-xs font-semibold text-white flex items-center gap-1.5 truncate">
                         <Video size={14} className="text-indigo-400 shrink-0" />

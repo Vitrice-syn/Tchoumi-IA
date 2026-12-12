@@ -703,6 +703,11 @@ async function runYtDlpDownload(
   const cookiesFile = getOptionalCookiesFilePath();
   const proxyUrl = String(process.env.YTDLP_PROXY || "").trim();
 
+  const formatSelector =
+    platform === "Facebook"
+      ? "hd/sd/b[ext=mp4][vcodec^=avc1]/b[ext=mp4][vcodec!*=av01]/bv*[ext=mp4][vcodec^=avc1]+ba[ext=m4a]/bv*[ext=mp4][vcodec!*=av01]+ba[ext=m4a]/b[ext=mp4]/b"
+      : "b[ext=mp4][vcodec^=avc1][height<=720]/bv*[ext=mp4][vcodec^=avc1][height<=1080]+ba[ext=m4a]/b[ext=mp4][vcodec!*=av01][height<=1080]/bv*[ext=mp4][vcodec!*=av01][height<=1080]+ba[ext=m4a]/b[ext=mp4]/b";
+
   const baseArgs = [
     "--no-playlist",
     "--no-warnings",
@@ -710,7 +715,7 @@ async function runYtDlpDownload(
     "--max-filesize",
     "150M",
     "-f",
-    "b[ext=mp4][vcodec^=avc1][height<=720]/bv*[ext=mp4][vcodec^=avc1][height<=1080]+ba[ext=m4a]/b[ext=mp4][height<=1080]/bv*[ext=mp4][height<=1080]+ba[ext=m4a]/b[ext=mp4]/b",
+    formatSelector,
     "--merge-output-format",
     "mp4",
     "--print-json",
