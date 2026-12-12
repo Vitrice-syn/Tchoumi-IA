@@ -1343,6 +1343,15 @@ export default function App() {
         )}
       </AnimatePresence>
 
+      {/* Mobile Sidebar Backdrop */}
+      {isSidebarOpen && (
+        <div
+          className="fixed inset-0 z-30 bg-black/50 backdrop-blur-[1px] md:hidden"
+          onClick={() => setIsSidebarOpen(false)}
+          aria-hidden="true"
+        />
+      )}
+
       {/* Sidebar */}
       <div
         className={`fixed md:relative z-40 h-full transition-all duration-300 ease-in-out shrink-0 overflow-hidden ${

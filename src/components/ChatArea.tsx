@@ -5,8 +5,8 @@ import {
   Database, Trash2, Shield, Bell, Palette, LayoutGrid, 
   Lock, Users, User as UserIcon, Settings as SettingsIcon, 
   Check, Plus, Image as ImageIcon, FileText, Video, Paperclip, 
-  AudioLines, ArrowUp, ChevronLeft, Square, Play, Atom,
-  Table as TableIcon, Volume2, Sparkle, BarChart3, Activity,
+  AudioLines, ArrowUp, ChevronLeft, Square, Play,
+  Table as TableIcon, Volume2, Sparkle, BarChart3,
   Brain, Link2, CheckCircle2, Sliders, ExternalLink, Radio,
   Layers, Eye, EyeOff, RefreshCw, FileSpreadsheet, Mail, MessageSquare,
   Crown, Zap, ShieldCheck, Star, CreditCard, Calendar
@@ -2321,113 +2321,37 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
               )}
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 max-w-2xl w-full">
-              {t.suggestions.map((suggestion, i) => (
-                <button
-                  key={i}
-                  onClick={() => onSendMessage(`${suggestion.title} ${suggestion.desc}`)}
-                  className="p-4 bg-[#16181f] hover:bg-[#1e212b] border border-white/[0.07] hover:border-white/[0.15] rounded-2xl text-left transition-colors group flex flex-col justify-between min-h-[92px] cursor-pointer"
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="text-sm font-medium text-gray-100 group-hover:text-white transition-colors flex items-center gap-2.5">
-                      {i === 0 && <BarChart3 size={16} className="text-blue-400 shrink-0" />}
-                      {i === 1 && <Activity size={16} className="text-emerald-400 shrink-0" />}
-                      {i === 2 && <Atom size={16} className="text-indigo-400 shrink-0" />}
-                      {i === 3 && <ImageIcon size={16} className="text-sky-400 shrink-0" />}
-                      <span>{suggestion.title}</span>
-                    </div>
-                    <ChevronRight size={14} className="text-gray-500 opacity-0 group-hover:opacity-100 transition-opacity shrink-0" />
-                  </div>
-                  <div className="text-xs text-gray-400 mt-1.5 line-clamp-2 leading-relaxed">{suggestion.desc}</div>
-                </button>
-              ))}
-            </div>
-
-            {/* Google Workspace Quick-Info Bar when logged in */}
-            {isLoggedIn && (
+            {/* Google Workspace Quick-Info Bar when logged in and not yet connected */}
+            {isLoggedIn && !workspaceConnected && onOpenWorkspacePromo && (
               <div className="mt-5 w-full max-w-2xl">
-                {workspaceConnected ? (
-                  <div className="p-3.5 rounded-2xl bg-[#141824] border border-blue-500/25 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 text-left">
-                    <div className="flex items-center gap-2 text-xs text-blue-200 font-medium">
-                      <CheckCircle2 size={14} className="text-emerald-400 shrink-0" />
-                      <span>
-                        {settings.language === 'en'
-                          ? 'Google Workspace active (Gmail · Calendar · Drive)'
-                          : 'Google Workspace actif (Gmail · Calendar · Drive)'}
-                      </span>
+                <button
+                  type="button"
+                  onClick={onOpenWorkspacePromo}
+                  className="w-full p-3.5 rounded-2xl bg-[#141824] hover:bg-[#192030] border border-blue-500/25 hover:border-blue-400/45 transition-all flex items-center justify-between gap-3 text-left cursor-pointer group"
+                >
+                  <div className="flex items-center gap-3 min-w-0">
+                    <div className="flex items-center -space-x-1.5 shrink-0">
+                      <span className="w-7 h-7 rounded-lg bg-white flex items-center justify-center shadow text-[11px] font-black text-red-500">M</span>
+                      <span className="w-7 h-7 rounded-lg bg-white flex items-center justify-center shadow text-[10px] font-black text-blue-600">31</span>
+                      <span className="w-7 h-7 rounded-lg bg-white flex items-center justify-center shadow text-[11px] font-black text-amber-500">D</span>
                     </div>
-                    <div className="flex flex-wrap gap-2">
-                      <button
-                        type="button"
-                        onClick={() =>
-                          onSendMessage(
-                            settings.language === 'en'
-                              ? 'Find my upcoming flights, orders, and important emails in Gmail.'
-                              : 'Retrouve mes prochains vols, commandes et e-mails importants dans Gmail.'
-                          )
-                        }
-                        className="px-3 py-1.5 rounded-xl bg-white/5 hover:bg-white/10 text-xs text-gray-200 border border-white/10 transition-colors cursor-pointer"
-                      >
-                        {settings.language === 'en' ? 'Flights & Orders' : 'Vols & Commandes'}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          onSendMessage(
-                            settings.language === 'en'
-                              ? 'What are my upcoming events in Google Calendar?'
-                              : 'Quels sont mes prochains événements sur Google Calendar ?'
-                          )
-                        }
-                        className="px-3 py-1.5 rounded-xl bg-white/5 hover:bg-white/10 text-xs text-gray-200 border border-white/10 transition-colors cursor-pointer"
-                      >
-                        {settings.language === 'en' ? 'My Calendar' : 'Mon Agenda'}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          onSendMessage(
-                            settings.language === 'en'
-                              ? 'Show my recent files and photos in Google Drive.'
-                              : 'Affiche mes fichiers et photos récents sur Google Drive.'
-                          )
-                        }
-                        className="px-3 py-1.5 rounded-xl bg-white/5 hover:bg-white/10 text-xs text-gray-200 border border-white/10 transition-colors cursor-pointer"
-                      >
-                        {settings.language === 'en' ? 'Drive & Photos' : 'Drive & Photos'}
-                      </button>
+                    <div className="min-w-0">
+                      <div className="text-xs sm:text-sm font-semibold text-white truncate">
+                        {settings.language === 'en'
+                          ? 'Get quick info from Gmail, Calendar & Photos'
+                          : 'Infos rapides depuis Gmail, Calendar & Photos'}
+                      </div>
+                      <div className="text-[11px] text-gray-400 truncate">
+                        {settings.language === 'en'
+                          ? 'Find events, flights, orders, and files across your Google apps'
+                          : 'Retrouvez vos événements, vols, commandes et fichiers Google'}
+                      </div>
                     </div>
                   </div>
-                ) : onOpenWorkspacePromo ? (
-                  <button
-                    type="button"
-                    onClick={onOpenWorkspacePromo}
-                    className="w-full p-3.5 rounded-2xl bg-[#141824] hover:bg-[#192030] border border-blue-500/25 hover:border-blue-400/45 transition-all flex items-center justify-between gap-3 text-left cursor-pointer group"
-                  >
-                    <div className="flex items-center gap-3 min-w-0">
-                      <div className="flex items-center -space-x-1.5 shrink-0">
-                        <span className="w-7 h-7 rounded-lg bg-white flex items-center justify-center shadow text-[11px] font-black text-red-500">M</span>
-                        <span className="w-7 h-7 rounded-lg bg-white flex items-center justify-center shadow text-[10px] font-black text-blue-600">31</span>
-                        <span className="w-7 h-7 rounded-lg bg-white flex items-center justify-center shadow text-[11px] font-black text-amber-500">D</span>
-                      </div>
-                      <div className="min-w-0">
-                        <div className="text-xs sm:text-sm font-semibold text-white truncate">
-                          {settings.language === 'en'
-                            ? 'Get quick info from Gmail, Calendar & Photos'
-                            : 'Infos rapides depuis Gmail, Calendar & Photos'}
-                        </div>
-                        <div className="text-[11px] text-gray-400 truncate">
-                          {settings.language === 'en'
-                            ? 'Find events, flights, orders, and files across your Google apps'
-                            : 'Retrouvez vos événements, vols, commandes et fichiers Google'}
-                        </div>
-                      </div>
-                    </div>
-                    <span className="px-3 py-1.5 rounded-full bg-[#2b5be0] group-hover:bg-[#3a6bf2] text-white text-xs font-semibold shrink-0 transition-colors">
-                      {settings.language === 'en' ? 'Try it' : 'Essayer'}
-                    </span>
-                  </button>
-                ) : null}
+                  <span className="px-3 py-1.5 rounded-full bg-[#2b5be0] group-hover:bg-[#3a6bf2] text-white text-xs font-semibold shrink-0 transition-colors">
+                    {settings.language === 'en' ? 'Try it' : 'Essayer'}
+                  </span>
+                </button>
               </div>
             )}
             </div>
