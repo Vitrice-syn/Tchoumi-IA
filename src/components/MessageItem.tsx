@@ -140,6 +140,7 @@ export const MessageItem: React.FC<MessageItemProps> = ({
   const [mediaLoaded, setMediaLoaded] = React.useState(false);
   const [mediaError, setMediaError] = React.useState(false);
   const imageRef = React.useRef<HTMLImageElement>(null);
+  const videoRef = React.useRef<HTMLVideoElement>(null);
   const longPressTimerRef = React.useRef<NodeJS.Timeout | null>(null);
 
   React.useEffect(() => {
@@ -153,6 +154,31 @@ export const MessageItem: React.FC<MessageItemProps> = ({
     if (img && img.complete && img.naturalWidth > 0) {
       setMediaLoaded(true);
     }
+    const vid = videoRef.current;
+    if (vid && vid.readyState >= 1) {
+      setMediaLoaded(true);
+    }
+  }, [message.content]);
+
+  // Safety unlock for mobile browsers (especially iOS Safari) that defer loadeddata until user tap
+  React.useEffect(() => {
+    if (!message.content.trim()) return;
+    const trimmed = message.content.trim();
+    const looksLikeVideo =
+      trimmed.startsWith('data:video') ||
+      trimmed.startsWith('/api/video/') ||
+      (trimmed.startsWith('http') && Boolean(trimmed.match(/\.(mp4|webm|mov)($|\?)/i)));
+    if (!looksLikeVideo) return;
+
+    if (trimmed.startsWith('/api/video/file/')) {
+      setMediaLoaded(true);
+      return;
+    }
+
+    const timer = window.setTimeout(() => {
+      setMediaLoaded(true);
+    }, 1800);
+    return () => window.clearTimeout(timer);
   }, [message.content]);
 
   // Stop speech when unmounted
@@ -568,7 +594,7 @@ export const MessageItem: React.FC<MessageItemProps> = ({
                     </div>
                   )}
 
-                  {!mediaLoaded && !mediaError && (
+                  {!isSocialDownload && !mediaLoaded && !mediaError && (
                     <MediaGenerationLoader type="video" className="border-0 rounded-none shadow-none" />
                   )}
                   {mediaError ? (
@@ -592,22 +618,26 @@ export const MessageItem: React.FC<MessageItemProps> = ({
                     </div>
                   ) : (
                     <video
-                      src={trimmedContent}
+                      ref={videoRef}
+                      src={isSocialDownload ? `${trimmedContent}#t=0.001` : trimmedContent}
                       controls
                       autoPlay={!isSocialDownload}
                       loop={!isSocialDownload}
                       playsInline
-                      preload="metadata"
+                      preload={isSocialDownload ? "auto" : "metadata"}
+                      onLoadedMetadata={() => setMediaLoaded(true)}
                       onLoadedData={() => setMediaLoaded(true)}
                       onCanPlay={() => setMediaLoaded(true)}
                       onError={() => setMediaError(true)}
                       className={cn(
-                        "w-full h-auto max-h-[500px] transition-opacity duration-500",
-                        mediaLoaded ? "opacity-100" : "opacity-0 absolute inset-0 pointer-events-none"
+                        "w-full h-auto max-h-[500px] bg-black transition-opacity duration-300",
+                        isSocialDownload || mediaLoaded
+                          ? "opacity-100"
+                          : "opacity-0 absolute inset-0 pointer-events-none"
                       )}
                     />
                   )}
-                  {mediaLoaded && !mediaError && (
+                  {(isSocialDownload || mediaLoaded) && !mediaError && (
                     <div className="p-3 bg-[#0c0d14] border-t border-white/10 flex items-center justify-between gap-2">
                       <span className="text-xs font-semibold text-white flex items-center gap-1.5 truncate">
                         <Video size={14} className="text-indigo-400 shrink-0" />

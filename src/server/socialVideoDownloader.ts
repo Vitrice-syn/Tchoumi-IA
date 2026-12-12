@@ -79,6 +79,20 @@ export function getRegisteredSocialVideo(videoId: string): DownloadedSocialVideo
   return null;
 }
 
+function findCachedVideoBySourceUrl(sourceUrl: string): DownloadedSocialVideo | null {
+  for (const entry of mediaRegistry.values()) {
+    if (entry.sourceUrl === sourceUrl && fs.existsSync(entry.filePath)) {
+      try {
+        const stat = fs.statSync(entry.filePath);
+        if (stat.isFile() && stat.size > 4096) {
+          return entry;
+        }
+      } catch {}
+    }
+  }
+  return null;
+}
+
 function pruneMediaCache() {
   try {
     ensureDirs();
@@ -361,7 +375,8 @@ async function tryTikWmDownloader(
   }
   const json = (await resp.json().catch(() => null)) as any;
   const data = json?.data;
-  const playUrl = String(data?.hdplay || data?.play || data?.wmplay || "").trim();
+  // Prefer standard H.264 watermark-free `play` first (fast download & 100% iOS Safari compatible)
+  const playUrl = String(data?.play || data?.hdplay || data?.wmplay || "").trim();
   if (!playUrl || !/^https?:\/\//i.test(playUrl)) {
     throw new Error(String(json?.msg || "Lien MP4 TikTok introuvable."));
   }
@@ -695,7 +710,7 @@ async function runYtDlpDownload(
     "--max-filesize",
     "150M",
     "-f",
-    "bv*[ext=mp4][height<=1080]+ba[ext=m4a]/b[ext=mp4][height<=1080]/bv*[height<=1080]+ba/b",
+    "b[ext=mp4][vcodec^=avc1][height<=720]/bv*[ext=mp4][vcodec^=avc1][height<=1080]+ba[ext=m4a]/b[ext=mp4][height<=1080]/bv*[ext=mp4][height<=1080]+ba[ext=m4a]/b[ext=mp4]/b",
     "--merge-output-format",
     "mp4",
     "--print-json",
@@ -912,6 +927,13 @@ export async function downloadSocialVideoFromUrl(
     throw new Error(
       "Lien non reconnu. Envoyez un lien valide provenant de YouTube, TikTok, Facebook ou Instagram."
     );
+  }
+
+  if (!preferredVideoId) {
+    const cached = findCachedVideoBySourceUrl(validated.url);
+    if (cached) {
+      return cached;
+    }
   }
 
   const dedupKey = `${preferredVideoId || "new"}:${validated.url}`;
