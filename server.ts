@@ -1074,7 +1074,7 @@ app.get("/api/video/render/:filename", async (req, res) => {
           return resEntry;
         });
         inFlightVideoJobs.set(videoId, job);
-        job.finally(() => inFlightVideoJobs.delete(videoId));
+        job.finally(() => inFlightVideoJobs.delete(videoId)).catch(() => {});
       }
       entry = await job;
     } catch (err: any) {

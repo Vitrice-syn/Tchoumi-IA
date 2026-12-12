@@ -440,6 +440,13 @@ export async function downloadSocialVideo(
       signal: options?.signal,
     });
 
+    const contentType = (response.headers.get("content-type") || "").toLowerCase();
+    if (!contentType.includes("application/json")) {
+      throw new Error(
+        "Le service de téléchargement vidéo est momentanément indisponible ou redémarre. Réessayez dans quelques secondes."
+      );
+    }
+
     const data = await response.json().catch(() => ({}));
     if (!response.ok || !data?.videoUrl) {
       throw new Error(
