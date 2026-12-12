@@ -27,7 +27,7 @@ export const translations = {
     chat: {
       header: "Tchoumi IA",
       thinking: "analyse les données et réfléchit...",
-      placeholder: "Posez une question à Tchoumi IA...",
+      placeholder: "Posez une question ou collez un lien vidéo (YouTube, TikTok, FB, IG)...",
       disclaimer: "Tchoumi IA peut faire des erreurs. Pensez à vérifier les informations importantes.",
       guestNotice: "Connectez-vous pour sauvegarder vos discussions et débloquer les analyses avancées.",
       listening: "Écoute en cours...",
@@ -311,7 +311,7 @@ export const translations = {
     chat: {
       header: "Tchoumi AI",
       thinking: "is analyzing data and thinking...",
-      placeholder: "Ask Tchoumi AI a question...",
+      placeholder: "Ask a question or paste a video link (YouTube, TikTok, FB, IG)...",
       disclaimer: "Tchoumi AI can make mistakes. Consider verifying important information.",
       guestNotice: "Sign in to save your conversations and unlock advanced analytics.",
       listening: "Listening...",

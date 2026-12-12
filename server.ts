@@ -11,6 +11,11 @@ import { WebSocketServer, WebSocket } from "ws";
 import dotenv from "dotenv";
 import { TCHOUMI_SYSTEM_PROMPT } from "./src/lib/systemPrompt";
 import { getModelById, TCHOUMI_MODELS, TCHOUMI_PLANS } from "./src/lib/models";
+import { validateSocialVideoUrl } from "./src/lib/socialVideo";
+import {
+  downloadSocialVideoFromUrl,
+  getRegisteredSocialVideo,
+} from "./src/server/socialVideoDownloader";
 
 dotenv.config({ path: ".env.local" });
 dotenv.config();
@@ -1106,6 +1111,145 @@ app.get("/api/video/render/:filename", async (req, res) => {
 
   res.setHeader("Content-Length", total);
   return res.status(200).send(buffer);
+});
+
+app.post("/api/video/download", async (req, res) => {
+  const rawUrl = String(req.body?.url || "").trim().slice(0, 1500);
+  const validated = validateSocialVideoUrl(rawUrl);
+  if (!validated) {
+    return res.status(400).json({
+      error:
+        "Lien invalide ou plateforme non supportée. Envoyez un lien public YouTube, TikTok, Facebook ou Instagram.",
+    });
+  }
+
+  const controller = new AbortController();
+  res.on("close", () => {
+    if (!res.writableEnded) {
+      controller.abort();
+    }
+  });
+
+  try {
+    const result = await downloadSocialVideoFromUrl(
+      validated.url,
+      undefined,
+      controller.signal
+    );
+    const params = new URLSearchParams({
+      platform: result.platform,
+      title: result.title.slice(0, 100),
+      author: result.author.slice(0, 60),
+      bytes: String(result.bytes),
+      src: result.sourceUrl.slice(0, 600),
+    });
+    const baseVideoUrl = `/api/video/file/${result.videoId}.mp4?${params.toString()}`;
+    return res.json({
+      videoId: result.videoId,
+      platform: result.platform,
+      title: result.title,
+      author: result.author,
+      durationSec: result.durationSec,
+      bytes: result.bytes,
+      videoUrl: baseVideoUrl,
+      downloadUrl: `${baseVideoUrl}&download=1`,
+    });
+  } catch (err: any) {
+    if (controller.signal.aborted) return;
+    return res.status(502).json({
+      error: String(
+        err?.message || "Impossible de télécharger cette vidéo pour le moment."
+      ),
+    });
+  }
+});
+
+app.get("/api/video/file/:filename", async (req, res) => {
+  const filename = String(req.params.filename || "").trim();
+  const videoId = filename.replace(/\.mp4$/i, "");
+  if (!videoId || !/^dl_[a-zA-Z0-9_-]{6,64}$/.test(videoId)) {
+    return res.status(400).json({ error: "Identifiant vidéo invalide." });
+  }
+
+  let entry = getRegisteredSocialVideo(videoId);
+  if (!entry) {
+    const srcRaw = String(req.query.src || "").trim();
+    const validated = validateSocialVideoUrl(srcRaw);
+    if (!validated) {
+      return res
+        .status(404)
+        .json({ error: "Vidéo expirée ou introuvable. Cliquez sur Régénérer." });
+    }
+    try {
+      entry = await downloadSocialVideoFromUrl(validated.url, videoId);
+    } catch (err: any) {
+      return res.status(503).json({
+        error: String(err?.message || "Impossible de recharger la vidéo."),
+      });
+    }
+  }
+
+  let stat: fs.Stats;
+  try {
+    stat = fs.statSync(entry.filePath);
+  } catch {
+    return res.status(404).json({ error: "Fichier vidéo introuvable." });
+  }
+
+  const total = stat.size;
+  const range = req.headers.range;
+
+  res.setHeader("Accept-Ranges", "bytes");
+  res.setHeader("Content-Type", "video/mp4");
+  res.setHeader("Cache-Control", "public, max-age=86400");
+
+  if (req.query.download === "1") {
+    const rawPlatform = String(req.query.platform || entry.platform || "video")
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "");
+    const rawTitle = String(req.query.title || entry.title || "")
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-+|-+$/g, "")
+      .slice(0, 48);
+    const safeFilename = `tchoumi-${rawPlatform || "social"}${rawTitle ? `-${rawTitle}` : ""}.mp4`;
+    res.setHeader("Content-Disposition", `attachment; filename="${safeFilename}"`);
+  }
+
+  if (range) {
+    const match = /^bytes=(\d*)-(\d*)$/.exec(range);
+    if (!match) {
+      return res.status(416).set("Content-Range", `bytes */${total}`).end();
+    }
+    const start = match[1] ? parseInt(match[1], 10) : 0;
+    const end = match[2] ? Math.min(parseInt(match[2], 10), total - 1) : total - 1;
+    if (start >= total || start > end) {
+      return res.status(416).set("Content-Range", `bytes */${total}`).end();
+    }
+    const chunkSize = end - start + 1;
+    res.status(206);
+    res.setHeader("Content-Range", `bytes ${start}-${end}/${total}`);
+    res.setHeader("Content-Length", chunkSize);
+    const stream = fs.createReadStream(entry.filePath, { start, end });
+    res.on("close", () => stream.destroy());
+    stream.on("error", () => {
+      if (!res.headersSent) res.status(500).end();
+      else res.end();
+    });
+    return stream.pipe(res);
+  }
+
+  res.setHeader("Content-Length", total);
+  res.status(200);
+  const stream = fs.createReadStream(entry.filePath);
+  res.on("close", () => stream.destroy());
+  stream.on("error", () => {
+    if (!res.headersSent) res.status(500).end();
+    else res.end();
+  });
+  return stream.pipe(res);
 });
 
 function extractInnerErrorDetail(errMsg: string): string {

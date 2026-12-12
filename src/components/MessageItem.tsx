@@ -513,66 +513,124 @@ export const MessageItem: React.FC<MessageItemProps> = ({
             />
           </div>
         ) : isVideoContent ? (
-          /* Generated Video Display */
-          <div className="not-prose my-2">
-            <div className="relative w-full group/img rounded-2xl overflow-hidden border border-white/10 shadow-2xl max-w-xl bg-[#03050a]">
-              {!mediaLoaded && !mediaError && (
-                <MediaGenerationLoader type="video" className="border-0 rounded-none shadow-none" />
-              )}
-              {mediaError ? (
-                <div className="p-6 flex flex-col items-center justify-center text-center gap-3 aspect-video bg-[#070912]">
-                  <AlertCircle size={24} className="text-red-400" />
-                  <p className="text-xs text-gray-300">
-                    {language === 'en'
-                      ? 'Could not load the generated video. Please try again.'
-                      : 'Impossible de charger la vidéo générée. Veuillez réessayer.'}
-                  </p>
-                  {onRetry && (
-                    <button
-                      type="button"
-                      onClick={() => onRetry(message.id)}
-                      className="px-3.5 py-1.5 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl text-xs font-semibold cursor-pointer flex items-center gap-1.5"
-                    >
-                      <RefreshCw size={13} />
-                      <span>{thinkingLabels.regenerate}</span>
-                    </button>
+          /* Generated or Downloaded Video Display */
+          (() => {
+            const isSocialDownload = trimmedContent.startsWith('/api/video/file/');
+            let videoPlatform = '';
+            let videoTitle = '';
+            let videoAuthor = '';
+            let videoSizeLabel = '';
+            let downloadHref = trimmedContent;
+            let downloadFilename = `tchoumi_video_${Date.now()}.mp4`;
+
+            if (isSocialDownload) {
+              try {
+                const parsed = new URL(trimmedContent, 'https://tchoumi-ia.com');
+                videoPlatform = parsed.searchParams.get('platform') || '';
+                videoTitle = parsed.searchParams.get('title') || '';
+                videoAuthor = parsed.searchParams.get('author') || '';
+                const bytesNum = Number(parsed.searchParams.get('bytes') || 0);
+                if (bytesNum > 0) {
+                  videoSizeLabel =
+                    bytesNum >= 1024 * 1024
+                      ? `${(bytesNum / (1024 * 1024)).toFixed(1)} Mo`
+                      : `${Math.max(1, Math.round(bytesNum / 1024))} Ko`;
+                }
+                parsed.searchParams.set('download', '1');
+                downloadHref = `${parsed.pathname}${parsed.search}`;
+                const slug = (videoPlatform || 'video').toLowerCase().replace(/[^a-z0-9]+/g, '');
+                downloadFilename = `tchoumi-${slug}.mp4`;
+              } catch {}
+            }
+
+            return (
+              <div className="not-prose my-2">
+                <div className="relative w-full group/img rounded-2xl overflow-hidden border border-white/10 shadow-2xl max-w-xl bg-[#03050a]">
+                  {isSocialDownload && (videoPlatform || videoTitle) && (
+                    <div className="px-3.5 py-2.5 bg-[#0c0e17] border-b border-white/10 flex items-center justify-between gap-2">
+                      <div className="min-w-0 flex items-center gap-2">
+                        {videoPlatform && (
+                          <span className="shrink-0 px-2 py-0.5 rounded-md text-[10px] font-bold uppercase tracking-wider bg-indigo-500/20 text-indigo-300 border border-indigo-400/30">
+                            {videoPlatform}
+                          </span>
+                        )}
+                        <div className="min-w-0">
+                          <p className="text-xs font-semibold text-white truncate">
+                            {videoTitle || `Vidéo ${videoPlatform}`}
+                          </p>
+                          {(videoAuthor || videoSizeLabel) && (
+                            <p className="text-[10px] text-gray-400 truncate">
+                              {[videoAuthor, videoSizeLabel].filter(Boolean).join(' • ')}
+                            </p>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  )}
+
+                  {!mediaLoaded && !mediaError && (
+                    <MediaGenerationLoader type="video" className="border-0 rounded-none shadow-none" />
+                  )}
+                  {mediaError ? (
+                    <div className="p-6 flex flex-col items-center justify-center text-center gap-3 aspect-video bg-[#070912]">
+                      <AlertCircle size={24} className="text-red-400" />
+                      <p className="text-xs text-gray-300">
+                        {language === 'en'
+                          ? 'Could not load the video. Please try again.'
+                          : 'Impossible de charger la vidéo. Veuillez réessayer.'}
+                      </p>
+                      {onRetry && (
+                        <button
+                          type="button"
+                          onClick={() => onRetry(message.id)}
+                          className="px-3.5 py-1.5 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl text-xs font-semibold cursor-pointer flex items-center gap-1.5"
+                        >
+                          <RefreshCw size={13} />
+                          <span>{thinkingLabels.regenerate}</span>
+                        </button>
+                      )}
+                    </div>
+                  ) : (
+                    <video
+                      src={trimmedContent}
+                      controls
+                      autoPlay={!isSocialDownload}
+                      loop={!isSocialDownload}
+                      playsInline
+                      preload="metadata"
+                      onLoadedData={() => setMediaLoaded(true)}
+                      onCanPlay={() => setMediaLoaded(true)}
+                      onError={() => setMediaError(true)}
+                      className={cn(
+                        "w-full h-auto max-h-[500px] transition-opacity duration-500",
+                        mediaLoaded ? "opacity-100" : "opacity-0 absolute inset-0 pointer-events-none"
+                      )}
+                    />
+                  )}
+                  {mediaLoaded && !mediaError && (
+                    <div className="p-3 bg-[#0c0d14] border-t border-white/10 flex items-center justify-between gap-2">
+                      <span className="text-xs font-semibold text-white flex items-center gap-1.5 truncate">
+                        <Video size={14} className="text-indigo-400 shrink-0" />
+                        <span className="truncate">
+                          {isSocialDownload
+                            ? `Prête au téléchargement${videoSizeLabel ? ` (${videoSizeLabel})` : ''}`
+                            : 'Vidéo générée par Tchoumi IA'}
+                        </span>
+                      </span>
+                      <a
+                        href={downloadHref}
+                        download={downloadFilename}
+                        className="shrink-0 flex items-center gap-1.5 px-3.5 py-1.5 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl text-xs font-semibold transition-all shadow-lg cursor-pointer"
+                      >
+                        <Download size={13} />
+                        <span>{language === 'en' ? 'Download MP4' : 'Télécharger MP4'}</span>
+                      </a>
+                    </div>
                   )}
                 </div>
-              ) : (
-                <video
-                  src={trimmedContent}
-                  controls
-                  autoPlay
-                  loop
-                  playsInline
-                  onLoadedData={() => setMediaLoaded(true)}
-                  onError={() => setMediaError(true)}
-                  className={cn(
-                    "w-full h-auto max-h-[500px] transition-opacity duration-500",
-                    mediaLoaded ? "opacity-100" : "opacity-0 absolute inset-0 pointer-events-none"
-                  )}
-                />
-              )}
-              {mediaLoaded && !mediaError && (
-                <div className="p-3 bg-[#0c0d14] border-t border-white/10 flex items-center justify-between">
-                  <span className="text-xs font-semibold text-white flex items-center gap-1.5">
-                    <Video size={14} className="text-indigo-400" />
-                    Vidéo générée par Tchoumi IA
-                  </span>
-                  <a
-                    href={trimmedContent}
-                    download={`tchoumi_video_${Date.now()}.mp4`}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="flex items-center gap-1.5 px-3 py-1.5 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl text-xs font-semibold transition-all shadow-lg cursor-pointer"
-                  >
-                    <Download size={13} />
-                    <span>Télécharger</span>
-                  </a>
-                </div>
-              )}
-            </div>
-          </div>
+              </div>
+            );
+          })()
         ) : isImageContent ? (
           /* Generated Image Display with Halftone Loader while fetching */
           <div className="not-prose my-2">

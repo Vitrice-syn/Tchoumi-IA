@@ -407,3 +407,62 @@ export async function generateVideo(
     throw err;
   }
 }
+
+export async function downloadSocialVideo(
+  url: string,
+  options?: GenerateImageOptions
+): Promise<string> {
+  if (options?.signal?.aborted) {
+    throw new Error("Generation aborted");
+  }
+
+  const onProgress = options?.onProgress;
+  let currentPct = 6;
+  onProgress?.(currentPct);
+
+  const startedAt = Date.now();
+  const progressTimer = window.setInterval(() => {
+    const elapsed = Date.now() - startedAt;
+    const simulated = Math.min(93, Math.max(6, Math.round(94 * (1 - Math.exp(-elapsed / 9000)))));
+    if (simulated > currentPct) {
+      currentPct = simulated;
+      onProgress?.(currentPct);
+    }
+  }, 200);
+
+  try {
+    const response = await fetch("/api/video/download", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ url }),
+      signal: options?.signal,
+    });
+
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok || !data?.videoUrl) {
+      throw new Error(
+        String(
+          data?.error ||
+            `Impossible de récupérer la vidéo (erreur ${response.status}).`
+        )
+      );
+    }
+
+    window.clearInterval(progressTimer);
+    onProgress?.(100);
+    await new Promise((r) => window.setTimeout(r, 150));
+    return String(data.videoUrl);
+  } catch (err) {
+    window.clearInterval(progressTimer);
+    if (
+      options?.signal?.aborted ||
+      (err instanceof Error &&
+        (err.name === "AbortError" || err.message === "Generation aborted"))
+    ) {
+      throw new Error("Generation aborted");
+    }
+    throw err;
+  }
+}

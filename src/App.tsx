@@ -4,8 +4,9 @@ import { ChatArea } from './components/ChatArea';
 import { LoadingScreen } from './components/LoadingScreen';
 import { LiveVoiceModal, VoiceTranscriptTurn } from './components/LiveVoiceModal';
 import { Chat, Message, AppSettings, User, Attachment, UserPlan, ActiveSubscriptionProof } from './types';
-import { callGeminiStream, generateImage, generateVideo, formatFriendlyErrorMessage } from './lib/ai';
+import { callGeminiStream, generateImage, generateVideo, downloadSocialVideo, formatFriendlyErrorMessage } from './lib/ai';
 import { TCHOUMI_MODELS, PLAN_RANK, getModelById, getPlanById, hasPlanAccess } from './lib/models';
+import { shouldTriggerVideoDownload } from './lib/socialVideo';
 import {
   DailyUsage,
   checkQuotaExceeded,
@@ -705,11 +706,14 @@ export default function App() {
       }
     };
 
-    // Detect direct media generation intents BEFORE setting loading so the right loader renders on frame 1
+    // Detect direct media generation or social video download intents BEFORE setting loading
     const trimmedPrompt = content.trim();
     const normalizedPrompt = trimmedPrompt.replace(/[\u2018\u2019]/g, "'");
+    const hasImageAttachment = attachments && attachments.some(a => a.mimeType?.startsWith('image/') || a.type?.startsWith('image/'));
+    const socialVideoMatch = !hasImageAttachment ? shouldTriggerVideoDownload(normalizedPrompt) : null;
     const isQuestionAboutMedia = /^(comment\s+(g[eéèê]n[eéèê]r|cr[eéèê]|fai)|pourquoi|explique|qu'est-ce|c'est quoi|tutoriel)/i.test(normalizedPrompt);
     const isDirectVideoRequest =
+      !socialVideoMatch &&
       !isQuestionAboutMedia && (
         /(g[eéèê]n[eéèê]r|cr[eéèê]|fai[st]|faire|produi|r[eé]alis|generat|creat|make|anim).*(vid[eé]o|clip|film|reel|animation)/i.test(normalizedPrompt) ||
         /^(une?\s+)?(vid[eé]o|clip)\s+(de|d'|du|sur|pour|about|of)/i.test(normalizedPrompt) ||
@@ -719,10 +723,10 @@ export default function App() {
     const effectivePlan: UserPlan = settings.plan || 'free';
     const hasProVideoAccess = hasPlanAccess(effectivePlan, 'pro');
 
-    const hasImageAttachment = attachments && attachments.some(a => a.mimeType?.startsWith('image/') || a.type?.startsWith('image/'));
     const isCreatorPhotoQuery = /(tchoumi|vitrice|cr[eé]ateur|fondateur)/i.test(normalizedPrompt);
 
     const isDirectImageRequest =
+      !socialVideoMatch &&
       !isDirectVideoRequest &&
       !hasImageAttachment &&
       !isCreatorPhotoQuery &&
@@ -747,7 +751,7 @@ export default function App() {
         setRequestedUpgradePlan(upgradeTarget);
         return;
       }
-    } else if (!isDirectVideoRequest) {
+    } else if (!isDirectVideoRequest && !socialVideoMatch) {
       const msgQuota = checkQuotaExceeded(effectivePlan, 'message', user?.uid);
       if (!msgQuota.allowed) {
         setError(
@@ -774,7 +778,7 @@ export default function App() {
       timestamp: Date.now(),
       ...(isDirectImageRequest
         ? { mediaGenerating: 'image' as const, mediaProgress: 4 }
-        : isDirectVideoRequest && hasProVideoAccess
+        : (isDirectVideoRequest && hasProVideoAccess) || socialVideoMatch
           ? { mediaGenerating: 'video' as const, mediaProgress: 4 }
           : {}),
     };
@@ -794,7 +798,7 @@ export default function App() {
         ...updatedMessages,
         {
           ...assistantMessage,
-          mediaGenerating: isDirectVideoRequest ? 'video' : 'image',
+          mediaGenerating: isDirectVideoRequest || socialVideoMatch ? 'video' : 'image',
           mediaProgress: pct,
         },
       ]);
@@ -804,7 +808,13 @@ export default function App() {
       let responseContent = "";
       let responseThoughts = "";
 
-      if (isDirectVideoRequest && !hasProVideoAccess) {
+      if (socialVideoMatch) {
+        responseContent = await downloadSocialVideo(socialVideoMatch.url, {
+          signal: abortControllerRef.current?.signal,
+          onProgress: updateMediaProgress,
+        });
+        assistantMessage.content = responseContent;
+      } else if (isDirectVideoRequest && !hasProVideoAccess) {
         responseContent =
           settings.language === 'en'
             ? `🎬 **AI Video Generation is reserved for Pro & Ultra plans**\n\nYour current plan (**${effectivePlan.toUpperCase()}**) does not include AI Video Generation.\n\n- **Plan Pro (12,559 FCFA / month)** : Unlocks **Tchoumi Titan** & AI Video Studio\n- **Plan Ultra (29,900 FCFA / month)** : Unlocks **Tchoumi Sovereign** & Priority HD Video\n\nClick **Upgrade** in the modal that just opened (or go to **Settings > Account & Plan**) to activate your Pro access with the Founder.`
