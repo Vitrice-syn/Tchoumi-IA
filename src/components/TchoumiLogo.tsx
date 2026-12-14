@@ -9,9 +9,21 @@ interface TchoumiLogoProps {
 }
 
 const SIZE_CLASSES: Record<NonNullable<TchoumiLogoProps['size']>, string> = {
-  sm: 'w-6 h-6 rounded-lg',
+  sm: 'w-7 h-7 rounded-[9px]',
   md: 'w-8 h-8 rounded-xl',
   lg: 'w-16 h-16 sm:w-20 sm:h-20 rounded-2xl',
+};
+
+const OUTER_RADIUS_CLASSES: Record<NonNullable<TchoumiLogoProps['size']>, string> = {
+  sm: 'rounded-[11px]',
+  md: 'rounded-[14px]',
+  lg: 'rounded-[18px]',
+};
+
+const INNER_RADIUS_CLASSES: Record<NonNullable<TchoumiLogoProps['size']>, string> = {
+  sm: 'rounded-[9px]',
+  md: 'rounded-xl',
+  lg: 'rounded-2xl',
 };
 
 export const TchoumiLogo: React.FC<TchoumiLogoProps> = ({
@@ -28,18 +40,40 @@ export const TchoumiLogo: React.FC<TchoumiLogoProps> = ({
       )}
     >
       {active && (
-        <span
-          aria-hidden="true"
-          className={cn(
-            'absolute -inset-[2px] bg-gradient-to-tr from-sky-400 via-indigo-500 to-emerald-400 opacity-90 animate-pulse',
-            size === 'sm' ? 'rounded-[10px]' : size === 'md' ? 'rounded-[14px]' : 'rounded-[18px]'
-          )}
-        />
+        <>
+          {/* Soft breathing outer luminous aura */}
+          <span
+            aria-hidden="true"
+            className={cn(
+              'pointer-events-none absolute -inset-1.5 overflow-hidden blur-[7px] tchoumi-glow-aura-wrap flex items-center justify-center',
+              OUTER_RADIUS_CLASSES[size]
+            )}
+          >
+            <span className="w-[220%] h-[220%] shrink-0 tchoumi-glow-aura" />
+          </span>
+
+          {/* Crisp rotating neon light border around the logo */}
+          <span
+            aria-hidden="true"
+            className={cn(
+              'pointer-events-none absolute -inset-[2px] overflow-hidden flex items-center justify-center shadow-[0_0_14px_rgba(99,102,241,0.45)]',
+              OUTER_RADIUS_CLASSES[size]
+            )}
+          >
+            <span className="w-[220%] h-[220%] shrink-0 tchoumi-glow-beam" />
+          </span>
+        </>
       )}
+
       <div
         className={cn(
-          'relative w-full h-full overflow-hidden bg-[#0a0b12] border border-white/15 shadow-md',
-          size === 'sm' ? 'rounded-lg' : size === 'md' ? 'rounded-xl' : 'rounded-2xl shadow-xl shadow-indigo-500/20'
+          'relative w-full h-full overflow-hidden bg-[#0a0b12] shadow-md',
+          active
+            ? 'border-0'
+            : size === 'lg'
+              ? 'border border-white/15 shadow-xl shadow-indigo-500/20'
+              : 'border border-white/15',
+          INNER_RADIUS_CLASSES[size]
         )}
       >
         <img

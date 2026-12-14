@@ -115,9 +115,60 @@
   animation: gemini-spin 2.8s cubic-bezier(0.4, 0, 0.2, 1) infinite;
 }
 
+@keyframes tchoumi-ring-rotate {
+  0% {
+    transform: rotate(0deg);
+  }
+  100% {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes tchoumi-aura-breathe {
+  0%, 100% {
+    opacity: 0.45;
+    transform: scale(0.95);
+  }
+  50% {
+    opacity: 0.85;
+    transform: scale(1.08);
+  }
+}
+
 .tchoumi-orbit-spin {
   transform-origin: 16px 16px;
   animation: gemini-spin 2.2s linear infinite;
+}
+
+.tchoumi-glow-beam {
+  background: conic-gradient(
+    from 0deg,
+    rgba(56, 189, 248, 0.08) 0deg,
+    #38bdf8 55deg,
+    #6366f1 120deg,
+    #ec4899 180deg,
+    #f59e0b 235deg,
+    #10b981 295deg,
+    rgba(56, 189, 248, 0.08) 360deg
+  );
+  animation: tchoumi-ring-rotate 1.55s linear infinite;
+}
+
+.tchoumi-glow-aura-wrap {
+  animation: tchoumi-aura-breathe 2.1s ease-in-out infinite;
+}
+
+.tchoumi-glow-aura {
+  background: conic-gradient(
+    from 180deg,
+    #38bdf8,
+    #6366f1,
+    #ec4899,
+    #f59e0b,
+    #10b981,
+    #38bdf8
+  );
+  animation: tchoumi-ring-rotate 2.4s linear infinite;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -125,7 +176,10 @@
     animation: none;
   }
   .gemini-star-active,
-  .tchoumi-orbit-spin {
+  .tchoumi-orbit-spin,
+  .tchoumi-glow-beam,
+  .tchoumi-glow-aura-wrap,
+  .tchoumi-glow-aura {
     animation: none;
   }
 }
