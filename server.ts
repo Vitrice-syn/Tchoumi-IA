@@ -50,6 +50,7 @@ app.use(express.urlencoded({ extended: true, limit: "50mb" }));
 
 const ALLOWED_MODELS = new Set([
   "gemini-4-hydrogen",
+  "gemini-3.5-flash-lite",
   "gemini-3.1-flash-lite",
   ...TCHOUMI_MODELS.map((m) => m.id),
 ]);
@@ -64,7 +65,10 @@ function getServerGeminiApiKey(): string {
 }
 
 function getServerGroqApiKey(): string {
-  const raw = process.env.GROQ_API_KEY || "";
+  const raw =
+    process.env.GROQ_API_KEY ||
+    process.env.GROQ_KEY ||
+    "";
   return raw.trim().replace(/^["']|["']$/g, "");
 }
 
@@ -1324,17 +1328,60 @@ function getFriendlyErrorMessage(err: unknown): string {
   return innerDetail || errMsg || "Une erreur inattendue est survenue lors de la génération.";
 }
 
+function buildCompactGroqSystemPrompt(params: {
+  modelFocusBlock: string;
+  customInstructions: string;
+  workspaceContext: string;
+  ultraCompact?: boolean;
+}): string {
+  const basePrompt = [
+    "Tu es Tchoumi IA (v3.0), une intelligence artificielle avancée d'origine africaine (Cameroun), créée par Tchoumi Chilic Vitrice (né le 06 juin 2004 à Tonga, Cameroun ; formé à l'AIMT ; chef de cellule informatique à Access HIPS ; collaborateur chez Orion X Technologies ; Fondateur & DG de TCV Technologies et IA Labs ; WhatsApp : +237677201028).",
+    "Langue principale : réponds toujours en français clair, structuré, pédagogique et professionnel (sauf demande contraire).",
+    "Capacités & règles :",
+    "- Sciences & Mathématiques : écris les formules en LaTeX ($...$ en ligne, $$...$$ en bloc) et détaille chaque étape avec les unités SI.",
+    "- Programmation, Architecture, Data & Tableaux : fournis du code propre et des tableaux Markdown (| Col | ... |) lorsque l'utilisateur compare, planifie ou demande un tableau.",
+    "- Neuro-imagerie / IRM : analyse les séquences (T1, T2/FLAIR, DWI/ADC, SWI) de façon structurée et rappelle toujours que l'analyse doit être validée par un neuro-radiologue ou médecin.",
+    "- Vidéos & Images : ne génère jamais de faux JSON d'outil comme '{\"action\":\"dalle.text2im\"}'. Pour les liens publics YouTube/TikTok/Facebook/Instagram, informe l'utilisateur que le lecteur MP4 intégré gère l'extraction.",
+    "- Sécurité & éthique : enseigne uniquement la cybersécurité défensive / hacking éthique ; refuse fraude, piratage illégal, vol de données ou attaques.",
+    "- Photos officielles du créateur (uniquement si demandées explicitement) : /images/tchoumi/tchoumi_1.jpg jusqu'à /images/tchoumi/tchoumi_5.jpg.",
+  ].join("\n");
+
+  const maxFocus = params.ultraCompact ? 280 : 500;
+  const maxCustom = params.ultraCompact ? 600 : 1400;
+  const maxWorkspace = params.ultraCompact ? 1000 : 2400;
+
+  let prompt = basePrompt;
+  if (params.modelFocusBlock.trim()) {
+    prompt += `\n\n${params.modelFocusBlock.trim().slice(0, maxFocus)}`;
+  }
+  if (params.customInstructions.trim()) {
+    prompt += `\n\nInstructions utilisateur :\n${params.customInstructions.trim().slice(0, maxCustom)}`;
+  }
+  if (params.workspaceContext.trim()) {
+    prompt += `\n\nContexte Workspace :\n${params.workspaceContext.trim().slice(0, maxWorkspace)}`;
+  }
+  return prompt;
+}
+
 function buildGroqMessages(
   recentMessages: any[],
   systemInstruction: string,
-  includeImages: boolean
+  includeImages: boolean,
+  options?: { maxHistoryChars?: number; maxFileChars?: number }
 ): Array<{ role: "system" | "user" | "assistant"; content: string | Array<Record<string, unknown>> }> {
-  const result: Array<{
-    role: "system" | "user" | "assistant";
-    content: string | Array<Record<string, unknown>>;
-  }> = [{ role: "system", content: systemInstruction }];
+  const maxHistoryChars = options?.maxHistoryChars ?? 12000;
+  const maxFileChars = options?.maxFileChars ?? 4000;
+  const prepared: Array<{
+    role: "user" | "assistant";
+    text: string;
+    images: Array<{ type: "image_url"; image_url: { url: string } }>;
+  }> = [];
 
-  for (const m of recentMessages) {
+  // Only keep images from the last 2 user messages (max 3 images total) to fit Groq payload/TPM budgets
+  let remainingImages = includeImages ? 3 : 0;
+
+  for (let idx = recentMessages.length - 1; idx >= 0; idx--) {
+    const m = recentMessages[idx];
     const role: "user" | "assistant" = m?.role === "user" ? "user" : "assistant";
     const textChunks: string[] = [];
     const imageParts: Array<{ type: "image_url"; image_url: { url: string } }> = [];
@@ -1352,7 +1399,8 @@ function buildGroqMessages(
 
         if (rawBase64) {
           if (mime.startsWith("image/")) {
-            if (includeImages && role === "user") {
+            if (includeImages && role === "user" && remainingImages > 0 && rawBase64.length < 4_500_000) {
+              remainingImages--;
               imageParts.push({
                 type: "image_url",
                 image_url: { url: `data:${mime};base64,${rawBase64}` },
@@ -1365,7 +1413,7 @@ function buildGroqMessages(
               const decodedText = Buffer.from(rawBase64, "base64").toString("utf-8");
               if (decodedText.trim()) {
                 textChunks.push(
-                  `[Fichier joint : ${String(att.name || "document.txt")}]\n${decodedText.slice(0, 12000)}`
+                  `[Fichier joint : ${String(att.name || "document.txt")}]\n${decodedText.slice(0, maxFileChars)}`
                 );
               }
             } catch {
@@ -1383,15 +1431,44 @@ function buildGroqMessages(
     }
 
     const combinedText = textChunks.join("\n\n").trim() || " ";
-    if (imageParts.length > 0 && role === "user") {
+    prepared.unshift({ role, text: combinedText, images: imageParts });
+  }
+
+  // Keep the latest message intact and trim oldest messages if history exceeds maxHistoryChars
+  const kept: typeof prepared = [];
+  let charBudget = 0;
+  for (let idx = prepared.length - 1; idx >= 0; idx--) {
+    const item = prepared[idx];
+    const itemLen = item.text.length;
+    if (kept.length === 0) {
+      kept.unshift({
+        ...item,
+        text: item.text.length > maxHistoryChars ? item.text.slice(-maxHistoryChars) : item.text,
+      });
+      charBudget += Math.min(itemLen, maxHistoryChars);
+    } else if (charBudget + itemLen <= maxHistoryChars) {
+      kept.unshift(item);
+      charBudget += itemLen;
+    } else {
+      break;
+    }
+  }
+
+  const result: Array<{
+    role: "system" | "user" | "assistant";
+    content: string | Array<Record<string, unknown>>;
+  }> = [{ role: "system", content: systemInstruction }];
+
+  for (const item of kept) {
+    if (item.images.length > 0 && item.role === "user") {
       result.push({
-        role,
-        content: [{ type: "text", text: combinedText }, ...imageParts],
+        role: item.role,
+        content: [{ type: "text", text: item.text }, ...item.images],
       });
     } else {
       result.push({
-        role,
-        content: combinedText,
+        role: item.role,
+        content: item.text,
       });
     }
   }
@@ -1402,16 +1479,20 @@ function buildGroqMessages(
 async function tryGroqChatFallback(params: {
   groqKey: string;
   recentMessages: any[];
-  fullInstruction: string;
+  modelFocusBlock: string;
+  customInstructions: string;
+  workspaceContext: string;
   primaryBackendModel: string;
   enableThoughts: boolean;
   res: express.Response;
   isClientClosedFn: () => boolean;
-}): Promise<{ ok: boolean; error?: string }> {
+}): Promise<{ ok: boolean; error?: string; statusCode?: number }> {
   const {
     groqKey,
     recentMessages,
-    fullInstruction,
+    modelFocusBlock,
+    customInstructions,
+    workspaceContext,
     primaryBackendModel,
     enableThoughts,
     res,
@@ -1427,53 +1508,81 @@ async function tryGroqChatFallback(params: {
       )
   );
 
-  const groqModelCandidates: Array<{ id: string; supportsImages: boolean; supportsReasoningFormat: boolean }> =
-    hasImages
+  const groqModelCandidates: Array<{
+    id: string;
+    supportsImages: boolean;
+    supportsReasoningFormat: boolean;
+  }> = hasImages
+    ? [
+        {
+          id: "meta-llama/llama-4-scout-17b-16e-instruct",
+          supportsImages: true,
+          supportsReasoningFormat: false,
+        },
+        { id: "qwen/qwen3.8-27b", supportsImages: true, supportsReasoningFormat: false },
+        { id: "openai/gpt-oss-120b", supportsImages: false, supportsReasoningFormat: true },
+        { id: "openai/gpt-oss-20b", supportsImages: false, supportsReasoningFormat: true },
+      ]
+    : primaryBackendModel === "gemini-4-hydrogen" || enableThoughts
       ? [
-          { id: "qwen/qwen3.8-27b", supportsImages: true, supportsReasoningFormat: false },
+          { id: "openai/gpt-oss-120b", supportsImages: false, supportsReasoningFormat: true },
+          { id: "qwen/qwen3.8-27b", supportsImages: false, supportsReasoningFormat: false },
+          { id: "openai/gpt-oss-20b", supportsImages: false, supportsReasoningFormat: true },
           {
             id: "meta-llama/llama-4-scout-17b-16e-instruct",
-            supportsImages: true,
+            supportsImages: false,
             supportsReasoningFormat: false,
           },
-          { id: "openai/gpt-oss-120b", supportsImages: false, supportsReasoningFormat: true },
         ]
-      : primaryBackendModel === "gemini-4-hydrogen" || enableThoughts
-        ? [
-            { id: "openai/gpt-oss-120b", supportsImages: false, supportsReasoningFormat: true },
-            { id: "qwen/qwen3.8-27b", supportsImages: false, supportsReasoningFormat: false },
-            { id: "llama-3.3-70b-versatile", supportsImages: false, supportsReasoningFormat: false },
-            { id: "openai/gpt-oss-20b", supportsImages: false, supportsReasoningFormat: true },
-          ]
-        : [
-            { id: "openai/gpt-oss-20b", supportsImages: false, supportsReasoningFormat: true },
-            { id: "openai/gpt-oss-120b", supportsImages: false, supportsReasoningFormat: true },
-            { id: "llama-3.3-70b-versatile", supportsImages: false, supportsReasoningFormat: false },
-          ];
+      : [
+          { id: "openai/gpt-oss-20b", supportsImages: false, supportsReasoningFormat: true },
+          { id: "openai/gpt-oss-120b", supportsImages: false, supportsReasoningFormat: true },
+          { id: "qwen/qwen3.8-27b", supportsImages: false, supportsReasoningFormat: false },
+          {
+            id: "meta-llama/llama-4-scout-17b-16e-instruct",
+            supportsImages: false,
+            supportsReasoningFormat: false,
+          },
+        ];
 
   let lastGroqErr = "Groq fallback failed";
+  let lastGroqStatus: number | undefined;
 
-  for (const candidate of groqModelCandidates) {
-    if (isClientClosedFn()) return { ok: false };
+  const runGroqAttempt = async (
+    candidate: { id: string; supportsImages: boolean; supportsReasoningFormat: boolean },
+    opts: { ultraCompact: boolean; includeReasoningParam: boolean }
+  ): Promise<{ ok: boolean; retryCompact?: boolean; abortAll?: boolean; errMsg?: string; status?: number }> => {
+    if (isClientClosedFn()) return { ok: false, abortAll: true };
+
+    const systemPrompt = buildCompactGroqSystemPrompt({
+      modelFocusBlock,
+      customInstructions,
+      workspaceContext,
+      ultraCompact: opts.ultraCompact,
+    });
 
     const groqMessages = buildGroqMessages(
       recentMessages,
-      fullInstruction,
-      candidate.supportsImages
+      systemPrompt,
+      candidate.supportsImages,
+      opts.ultraCompact
+        ? { maxHistoryChars: 4200, maxFileChars: 1500 }
+        : { maxHistoryChars: 11000, maxFileChars: 3500 }
     );
 
     const requestBody: Record<string, unknown> = {
       model: candidate.id,
       messages: groqMessages,
       stream: true,
-      max_completion_tokens: 3072,
+      max_completion_tokens: opts.ultraCompact ? 1024 : 2048,
     };
 
-    if (candidate.supportsReasoningFormat) {
+    if (candidate.supportsReasoningFormat && opts.includeReasoningParam) {
       requestBody.reasoning_format = enableThoughts ? "parsed" : "hidden";
     }
 
     const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 30000);
     const abortOnClose = () => controller.abort();
     res.once("close", abortOnClose);
 
@@ -1489,13 +1598,32 @@ async function tryGroqChatFallback(params: {
         signal: controller.signal,
       });
 
+      clearTimeout(timeoutId);
+
       if (!upstream.ok || !upstream.body) {
         const errJson = (await upstream.json().catch(() => ({}))) as Record<string, any>;
-        lastGroqErr =
+        const errMsg =
           errJson?.error?.message || errJson?.message || `Groq HTTP ${upstream.status}`;
-        console.warn(`[Groq] Model '${candidate.id}' failed (${upstream.status}):`, lastGroqErr);
+        console.warn(`[Groq] Model '${candidate.id}' failed (${upstream.status}):`, errMsg);
         res.off("close", abortOnClose);
-        continue;
+
+        // Immediately fail all if API key itself is invalid/unauthorized
+        if (upstream.status === 401 || upstream.status === 403) {
+          return { ok: false, abortAll: true, errMsg, status: upstream.status };
+        }
+
+        const isTokenOrSizeLimit =
+          upstream.status === 413 ||
+          upstream.status === 429 ||
+          /too large|tokens per minute|tpm|context_length|maximum context|reduce/i.test(errMsg);
+        const isParamError = upstream.status === 400;
+
+        return {
+          ok: false,
+          retryCompact: !opts.ultraCompact && (isTokenOrSizeLimit || isParamError),
+          errMsg,
+          status: upstream.status,
+        };
       }
 
       const reader = upstream.body.getReader();
@@ -1513,7 +1641,6 @@ async function tryGroqChatFallback(params: {
           if (!insideThinkTag) {
             const openIdx = thinkBuffer.indexOf("<think>");
             if (openIdx === -1) {
-              // Hold back trailing partial "<think" prefix if present
               const lastLt = thinkBuffer.lastIndexOf("<");
               if (lastLt !== -1 && "<think>".startsWith(thinkBuffer.slice(lastLt))) {
                 const safeOut = thinkBuffer.slice(0, lastLt);
@@ -1617,22 +1744,50 @@ async function tryGroqChatFallback(params: {
       }
 
       if (!emittedText) {
-        lastGroqErr = `Empty response from Groq model ${candidate.id}`;
-        continue;
+        return {
+          ok: false,
+          errMsg: `Empty text response from Groq model ${candidate.id}`,
+        };
       }
 
       res.write(`data: [DONE]\n\n`);
       res.end();
       return { ok: true };
     } catch (err: any) {
+      clearTimeout(timeoutId);
       res.off("close", abortOnClose);
-      if (isClientClosedFn()) return { ok: false };
-      lastGroqErr = err?.message || String(err);
-      console.warn(`[Groq] Exception with model '${candidate.id}':`, lastGroqErr);
+      if (isClientClosedFn()) return { ok: false, abortAll: true };
+      const errMsg = err?.name === "AbortError"
+        ? `Groq request timed out with ${candidate.id}`
+        : err?.message || String(err);
+      console.warn(`[Groq] Exception with model '${candidate.id}':`, errMsg);
+      return { ok: false, errMsg };
+    }
+  };
+
+  for (const candidate of groqModelCandidates) {
+    const firstAttempt = await runGroqAttempt(candidate, {
+      ultraCompact: false,
+      includeReasoningParam: true,
+    });
+    if (firstAttempt.ok) return { ok: true };
+    if (firstAttempt.errMsg) lastGroqErr = firstAttempt.errMsg;
+    if (firstAttempt.status) lastGroqStatus = firstAttempt.status;
+    if (firstAttempt.abortAll) break;
+
+    if (firstAttempt.retryCompact) {
+      const retryAttempt = await runGroqAttempt(candidate, {
+        ultraCompact: true,
+        includeReasoningParam: false,
+      });
+      if (retryAttempt.ok) return { ok: true };
+      if (retryAttempt.errMsg) lastGroqErr = retryAttempt.errMsg;
+      if (retryAttempt.status) lastGroqStatus = retryAttempt.status;
+      if (retryAttempt.abortAll) break;
     }
   }
 
-  return { ok: false, error: lastGroqErr };
+  return { ok: false, error: lastGroqErr, statusCode: lastGroqStatus };
 }
 
 // API Chat Endpoint with Server-Sent Events (SSE) Streaming & Fallback handling (Gemini -> Groq)
@@ -1660,11 +1815,16 @@ app.post("/api/chat", async (req, res) => {
 
   const isLegacyBackendId =
     requestedModelId === "gemini-4-hydrogen" ||
+    requestedModelId === "gemini-3.5-flash-lite" ||
     requestedModelId === "gemini-3.1-flash-lite";
   const tchoumiModelDef = isLegacyBackendId ? null : getModelById(requestedModelId);
-  const primaryBackendModel = isLegacyBackendId
+  const rawBackendModel = isLegacyBackendId
     ? requestedModelId
     : tchoumiModelDef!.backendModel;
+  const primaryBackendModel =
+    rawBackendModel === "gemini-3.1-flash-lite"
+      ? "gemini-3.5-flash-lite"
+      : rawBackendModel;
   const enableThoughts = tchoumiModelDef
     ? tchoumiModelDef.thinking
     : primaryBackendModel === "gemini-4-hydrogen";
@@ -1672,7 +1832,7 @@ app.post("/api/chat", async (req, res) => {
   const fallbackModels = [
     primaryBackendModel,
     "gemini-4-hydrogen",
-    "gemini-3.1-flash-lite",
+    "gemini-3.5-flash-lite",
   ].filter((m, i, arr) => arr.indexOf(m) === i);
 
   // Keep last 16 messages to match app behavior and stay within payload/token budgets
@@ -1772,13 +1932,14 @@ app.post("/api/chat", async (req, res) => {
   });
 
   let streamedSuccessfully = false;
-  let emittedAnyChunkToClient = false;
+  let emittedAnswerTextToClient = false;
   let lastError: unknown = null;
   const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
   if (apiKey) {
     const ai = createGeminiClient();
     const maxAttemptsPerModel = groqKey ? 1 : 2;
+    const GEMINI_FIRST_CHUNK_TIMEOUT_MS = groqKey ? 14000 : 35000;
 
     for (const currentModel of fallbackModels) {
       if (isClientClosed) break;
@@ -1786,15 +1947,22 @@ app.post("/api/chat", async (req, res) => {
       for (let attempt = 0; attempt < maxAttemptsPerModel; attempt++) {
         if (isClientClosed) break;
 
+        let firstChunkTimer: ReturnType<typeof setTimeout> | null = null;
         try {
           if (attempt > 0) {
             await sleep(600 * Math.pow(2, attempt));
           }
 
+          const streamAbortController = new AbortController();
+          firstChunkTimer = setTimeout(() => {
+            streamAbortController.abort();
+          }, GEMINI_FIRST_CHUNK_TIMEOUT_MS);
+
           const responseStream = await ai.models.generateContentStream({
             model: currentModel,
             contents,
             config: {
+              abortSignal: streamAbortController.signal,
               systemInstruction: fullInstruction,
               ...(currentModel === "gemini-4-hydrogen" && enableThoughts
                 ? { thinkingConfig: { includeThoughts: true } }
@@ -1803,7 +1971,14 @@ app.post("/api/chat", async (req, res) => {
           });
 
           let receivedAnyText = false;
+          let clearedFirstChunkTimer = false;
+
           for await (const chunk of responseStream) {
+            if (!clearedFirstChunkTimer && firstChunkTimer) {
+              clearTimeout(firstChunkTimer);
+              firstChunkTimer = null;
+              clearedFirstChunkTimer = true;
+            }
             if (isClientClosed) break;
 
             const parts = chunk.candidates?.[0]?.content?.parts;
@@ -1812,11 +1987,10 @@ app.post("/api/chat", async (req, res) => {
                 const partText = part?.text ?? "";
                 if (!partText) continue;
                 if (part.thought) {
-                  emittedAnyChunkToClient = true;
                   res.write(`data: ${JSON.stringify({ thought: partText })}\n\n`);
                 } else {
                   receivedAnyText = true;
-                  emittedAnyChunkToClient = true;
+                  emittedAnswerTextToClient = true;
                   res.write(`data: ${JSON.stringify({ text: partText })}\n\n`);
                 }
               }
@@ -1824,10 +1998,15 @@ app.post("/api/chat", async (req, res) => {
               const chunkText = chunk.text ?? "";
               if (chunkText) {
                 receivedAnyText = true;
-                emittedAnyChunkToClient = true;
+                emittedAnswerTextToClient = true;
                 res.write(`data: ${JSON.stringify({ text: chunkText })}\n\n`);
               }
             }
+          }
+
+          if (firstChunkTimer) {
+            clearTimeout(firstChunkTimer);
+            firstChunkTimer = null;
           }
 
           if (isClientClosed) {
@@ -1844,34 +2023,44 @@ app.post("/api/chat", async (req, res) => {
           res.end();
           break;
         } catch (err: unknown) {
-          lastError = err;
-          const errStr = String(err instanceof Error ? err.message : err);
+          if (firstChunkTimer) {
+            clearTimeout(firstChunkTimer);
+            firstChunkTimer = null;
+          }
+
+          const rawErrStr = String(err instanceof Error ? err.message : err);
+          const isTimeoutErr =
+            (err instanceof Error && err.name === "AbortError") ||
+            /aborted|timeout/i.test(rawErrStr);
+          lastError = isTimeoutErr
+            ? new Error("Gemini upstream 503 timeout (slow response under high traffic)")
+            : err;
+          const errStr = String(lastError instanceof Error ? lastError.message : lastError);
           console.warn(
             `[Gemini] Attempt ${attempt + 1} with model '${currentModel}' failed:`,
             errStr
           );
 
-          if (emittedAnyChunkToClient) {
+          if (emittedAnswerTextToClient) {
             break;
           }
 
-          if (
-            !groqKey &&
-            (errStr.includes("503") ||
-              errStr.includes("overloaded") ||
-              errStr.includes("high demand") ||
-              errStr.includes("Service Unavailable"))
-          ) {
+          const isCongestionErr =
+            errStr.includes("503") ||
+            errStr.includes("429") ||
+            errStr.includes("RESOURCE_EXHAUSTED") ||
+            errStr.includes("overloaded") ||
+            errStr.includes("high demand") ||
+            errStr.includes("Service Unavailable") ||
+            isTimeoutErr;
+
+          if (!groqKey && isCongestionErr) {
             await sleep(800);
             continue;
           }
 
-          if (
-            errStr.includes("API_KEY_INVALID") ||
-            errStr.includes("API key not valid") ||
-            errStr.includes("PERMISSION_DENIED") ||
-            errStr.includes("403")
-          ) {
+          // When Groq fallback is configured, immediately fail over to Groq on 503/429/timeout
+          if (groqKey && isCongestionErr) {
             break;
           }
 
@@ -1879,8 +2068,20 @@ app.post("/api/chat", async (req, res) => {
         }
       }
 
-      if (streamedSuccessfully || emittedAnyChunkToClient) break;
+      if (streamedSuccessfully || emittedAnswerTextToClient) break;
       const lastErrStr = String(lastError instanceof Error ? lastError.message : lastError);
+      const isGeminiCongested =
+        lastErrStr.includes("503") ||
+        lastErrStr.includes("429") ||
+        lastErrStr.includes("RESOURCE_EXHAUSTED") ||
+        lastErrStr.includes("overloaded") ||
+        lastErrStr.includes("high demand") ||
+        lastErrStr.includes("Service Unavailable") ||
+        lastErrStr.includes("timeout");
+
+      if (groqKey && isGeminiCongested) {
+        break;
+      }
       if (
         lastErrStr.includes("API_KEY_INVALID") ||
         lastErrStr.includes("API key not valid") ||
@@ -1892,13 +2093,18 @@ app.post("/api/chat", async (req, res) => {
     }
   }
 
-  // Automatic Groq Fallback when Gemini is unavailable, rate-limited (429), overloaded (503), or missing
-  if (!streamedSuccessfully && !emittedAnyChunkToClient && !isClientClosed && groqKey) {
+  // Automatic Groq Fallback when Gemini is unavailable, slow, rate-limited (429), overloaded (503), or missing
+  let groqFailureDetail: string | null = null;
+  let groqFailureStatus: number | undefined;
+
+  if (!streamedSuccessfully && !emittedAnswerTextToClient && !isClientClosed && groqKey) {
     console.info("[Chat] Falling back to Groq LPU inference...");
     const groqResult = await tryGroqChatFallback({
       groqKey,
       recentMessages,
-      fullInstruction,
+      modelFocusBlock,
+      customInstructions: sanitizedCustomInstructions,
+      workspaceContext: sanitizedWorkspaceContext,
       primaryBackendModel,
       enableThoughts,
       res,
@@ -1906,13 +2112,27 @@ app.post("/api/chat", async (req, res) => {
     });
     if (groqResult.ok) {
       streamedSuccessfully = true;
-    } else if (!lastError && groqResult.error) {
-      lastError = new Error(groqResult.error);
+    } else if (groqResult.error) {
+      groqFailureDetail = extractInnerErrorDetail(groqResult.error);
+      groqFailureStatus = groqResult.statusCode;
+      if (!lastError) {
+        lastError = new Error(groqResult.error);
+      }
     }
   }
 
   if (!streamedSuccessfully && !isClientClosed && !res.writableEnded) {
-    const userFriendlyError = getFriendlyErrorMessage(lastError);
+    let userFriendlyError = getFriendlyErrorMessage(lastError);
+    if (groqFailureDetail) {
+      if (groqFailureStatus === 401 || groqFailureStatus === 403) {
+        userFriendlyError =
+          "Les serveurs Gemini sont temporairement surchargés et le relais Groq a refusé la clé (GROQ_API_KEY invalide ou expirée). Vérifiez GROQ_API_KEY dans vos variables d'environnement.";
+      } else if (!apiKey) {
+        userFriendlyError = `Le relais Groq n'a pas pu répondre (${groqFailureDetail.slice(0, 180)}). Veuillez réessayer.`;
+      } else {
+        userFriendlyError = `Les serveurs Gemini sont temporairement saturés et le relais Groq a également échoué (${groqFailureDetail.slice(0, 180)}). Cliquez sur 'Réessayer'.`;
+      }
+    }
     res.write(`data: ${JSON.stringify({ error: userFriendlyError })}\n\n`);
     res.write(`data: [DONE]\n\n`);
     res.end();

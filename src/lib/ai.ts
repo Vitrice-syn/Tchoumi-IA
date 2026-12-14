@@ -41,6 +41,9 @@ export function formatFriendlyErrorMessage(rawError: unknown): string {
     msg.startsWith("Clé API Gemini non configurée") ||
     msg.startsWith("Le modèle Gemini") ||
     msg.startsWith("Limite de requêtes") ||
+    msg.startsWith("Les serveurs Gemini") ||
+    msg.startsWith("Le relais Groq") ||
+    msg.startsWith("Aucune clé API IA") ||
     msg.startsWith("Le service d'image") ||
     msg.startsWith("Le générateur d'images") ||
     msg.startsWith("Impossible de générer") ||

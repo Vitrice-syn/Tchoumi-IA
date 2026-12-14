@@ -7,7 +7,7 @@ export interface TchoumiModelDef {
   description: Record<Language, string>;
   badge: Record<Language, string>;
   requiredPlan: UserPlan;
-  backendModel: 'gemini-4-hydrogen' | 'gemini-3.1-flash-lite';
+  backendModel: 'gemini-4-hydrogen' | 'gemini-3.5-flash-lite';
   thinking: boolean;
   accent: 'sky' | 'indigo' | 'pink' | 'emerald' | 'amber' | 'violet';
   systemFocus: string;
@@ -92,7 +92,7 @@ export const TCHOUMI_MODELS: TchoumiModelDef[] = [
       en: 'Fast',
     },
     requiredPlan: 'free',
-    backendModel: 'gemini-3.1-flash-lite',
+    backendModel: 'gemini-3.5-flash-lite',
     thinking: false,
     accent: 'sky',
     systemFocus:
