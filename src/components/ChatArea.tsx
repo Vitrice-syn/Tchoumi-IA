@@ -2770,31 +2770,20 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
             })()}
           </form>
           <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1 mt-1.5 sm:mt-2 text-[10px] sm:text-[11px] text-gray-500">
-            <span>{AI_NAME} · {t.disclaimer}</span>
+            <span>{t.disclaimer}</span>
             {(effectivePlan === 'free' || effectivePlan === 'plus') && (
-              <div className="flex items-center gap-2">
-                <span className="text-gray-400">
+              <button
+                type="button"
+                onClick={() => openUpgradeModalForPlan(effectivePlan === 'free' ? 'plus' : 'pro')}
+                className="inline-flex items-center gap-1 text-amber-300 hover:text-amber-200 font-semibold transition-colors cursor-pointer"
+              >
+                <Crown size={11} />
+                <span>
                   {effectivePlan === 'free'
-                    ? (settings.language === 'en'
-                        ? `Free: ${dailyUsage?.imagesCount ?? 0}/8 images/day`
-                        : `Gratuit : ${dailyUsage?.imagesCount ?? 0}/8 images/j`)
-                    : (settings.language === 'en'
-                        ? `Plus: ${dailyUsage?.imagesCount ?? 0}/15 images/day`
-                        : `Plus : ${dailyUsage?.imagesCount ?? 0}/15 images/j`)}
+                    ? (settings.language === 'en' ? 'Unlock Unlimited' : 'Débloquer')
+                    : (settings.language === 'en' ? 'Go Pro' : 'Passer Pro')}
                 </span>
-                <button
-                  type="button"
-                  onClick={() => openUpgradeModalForPlan(effectivePlan === 'free' ? 'plus' : 'pro')}
-                  className="inline-flex items-center gap-1 text-amber-300 hover:text-amber-200 font-semibold transition-colors cursor-pointer"
-                >
-                  <Crown size={11} />
-                  <span>
-                    {effectivePlan === 'free'
-                      ? (settings.language === 'en' ? 'Unlock Unlimited' : 'Débloquer')
-                      : (settings.language === 'en' ? 'Go Pro' : 'Passer Pro')}
-                  </span>
-                </button>
-              </div>
+              </button>
             )}
           </div>
         </div>
