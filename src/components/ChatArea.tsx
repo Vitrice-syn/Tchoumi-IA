@@ -11,7 +11,7 @@ import {
   Layers, Eye, EyeOff, RefreshCw, FileSpreadsheet, Mail, MessageSquare,
   Crown, Zap, ShieldCheck, Star, CreditCard, Calendar, Maximize2, Minimize2
 } from 'lucide-react';
-import { Message, AppSettings, ModelProvider, Attachment, ConnectedApp, UserPlan, SubscriptionRequest, ActiveSubscriptionProof } from '../types';
+import { Message, AppSettings, ModelProvider, Attachment, ConnectedApp, UserPlan, SubscriptionRequest, ActiveSubscriptionProof, ModerationStatus } from '../types';
 import { MessageItem } from './MessageItem';
 import { TchoumiLogo } from './TchoumiLogo';
 import { AI_NAME, AI_AVATAR_URL } from '../constants';
@@ -20,7 +20,13 @@ import { TCHOUMI_MODELS, TCHOUMI_PLANS, PLAN_LIMITS, getModelById, getPlanById, 
 import { DailyUsage } from '../lib/payments';
 import { cn } from '../lib/utils';
 import { motion, AnimatePresence } from 'motion/react';
-import { db, sanitizeForFirestore } from '../firebase';
+import {
+  db,
+  sanitizeForFirestore,
+  fetchUserChatsForFounder,
+  deleteUserChatAsFounder,
+  updateUserModerationAsFounder,
+} from '../firebase';
 import { doc, setDoc, deleteDoc, collection, onSnapshot } from 'firebase/firestore';
 import { SubscriptionRequestModal } from './SubscriptionRequestModal';
 import { FounderAdminDashboard, ProUserRecord, RegisteredUserRecord } from './FounderAdminDashboard';
@@ -61,6 +67,8 @@ interface ChatAreaProps {
   onOpenWorkspacePromo?: () => void;
   onConnectWorkspace?: () => Promise<void>;
   onDisconnectWorkspace?: () => void;
+  moderationStatus?: ModerationStatus;
+  moderationReason?: string | null;
 }
 
 export const ChatArea: React.FC<ChatAreaProps> = ({
@@ -99,6 +107,8 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
   onOpenWorkspacePromo,
   onConnectWorkspace,
   onDisconnectWorkspace,
+  moderationStatus = 'active',
+  moderationReason = null,
 }) => {
   const [input, setInput] = useState('');
   const [isListening, setIsListening] = useState(false);
@@ -247,12 +257,20 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                   ? rawLastLogin
                   : undefined;
             if (data?.email) {
+              const rawMod = data?.moderationStatus;
+              const modStatus: ModerationStatus =
+                rawMod === 'warned' || rawMod === 'suspended' ? rawMod : 'active';
               users.push({
                 uid: docSnap.id,
                 email: String(data.email),
                 displayName: data.displayName ? String(data.displayName) : undefined,
                 photoURL: data.photoURL ? String(data.photoURL) : undefined,
                 lastLoginMs,
+                workspaceLinked: data?.workspaceLinked === true,
+                moderationStatus: modStatus,
+                moderationReason: typeof data?.moderationReason === 'string' ? data.moderationReason : undefined,
+                moderatedAt: typeof data?.moderatedAt === 'number' ? data.moderatedAt : undefined,
+                moderatedBy: typeof data?.moderatedBy === 'string' ? data.moderatedBy : undefined,
               });
             }
           });
@@ -395,6 +413,48 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
       setTimeout(() => setFounderActionMsg(null), 3000);
     } catch (err: any) {
       setFounderActionMsg(`Erreur : ${err.message || 'Impossible de supprimer la demande'}`);
+    } finally {
+      setIsSavingProUser(false);
+    }
+  };
+
+  const handleFounderModerateUser = async (
+    targetUid: string,
+    status: ModerationStatus,
+    reason: string,
+    targetEmail: string
+  ) => {
+    setIsSavingProUser(true);
+    try {
+      await updateUserModerationAsFounder(
+        targetUid,
+        status,
+        reason,
+        userEmail || 'ronysite4@gmail.com'
+      );
+      const label =
+        status === 'suspended'
+          ? 'suspendu'
+          : status === 'warned'
+            ? 'averti'
+            : 'rétabli (actif)';
+      setFounderActionMsg(`Compte ${targetEmail} marqué comme ${label}.`);
+      setTimeout(() => setFounderActionMsg(null), 4000);
+    } catch (err: any) {
+      setFounderActionMsg(`Erreur : ${err.message || 'Impossible de modifier le statut'}`);
+    } finally {
+      setIsSavingProUser(false);
+    }
+  };
+
+  const handleFounderDeleteUserChat = async (targetUid: string, chatId: string) => {
+    setIsSavingProUser(true);
+    try {
+      await deleteUserChatAsFounder(targetUid, chatId);
+      setFounderActionMsg('Conversation supprimée pour non-respect des règles.');
+      setTimeout(() => setFounderActionMsg(null), 3500);
+    } catch (err: any) {
+      setFounderActionMsg(`Erreur : ${err.message || 'Impossible de supprimer la conversation'}`);
     } finally {
       setIsSavingProUser(false);
     }
@@ -2264,6 +2324,34 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
         </div>
       ) : (
         <>
+          {/* Bannière de modération utilisateur (avertissement ou suspension) */}
+          {moderationStatus !== 'active' && (
+            <div
+              className={cn(
+                'mx-3 sm:mx-6 mt-2.5 px-4 py-2.5 rounded-2xl border text-xs sm:text-sm flex items-start gap-2.5',
+                moderationStatus === 'suspended'
+                  ? 'bg-red-500/15 border-red-500/40 text-red-200'
+                  : 'bg-amber-500/15 border-amber-500/40 text-amber-200'
+              )}
+            >
+              <AlertCircle size={16} className={cn('shrink-0 mt-0.5', moderationStatus === 'suspended' ? 'text-red-400' : 'text-amber-400')} />
+              <div className="min-w-0">
+                <p className="font-semibold">
+                  {moderationStatus === 'suspended'
+                    ? settings.language === 'en'
+                      ? 'Account suspended by Tchoumi AI administration'
+                      : "Compte suspendu par l'administration Tchoumi IA"
+                    : settings.language === 'en'
+                      ? 'Rule compliance warning from Tchoumi AI administration'
+                      : "Avertissement de conformité aux règles · Tchoumi IA"}
+                </p>
+                {moderationReason && (
+                  <p className="text-xs opacity-90 mt-0.5 break-words">{moderationReason}</p>
+                )}
+              </div>
+            </div>
+          )}
+
           {/* Bannière de confirmation ou statut de paiement Chariow */}
           <AnimatePresence>
             {paymentBanner && (
@@ -2751,6 +2839,9 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
           onDeactivatePro={handleFounderDeactivatePro}
           onRejectRequest={handleFounderRejectRequest}
           onDeleteRequest={handleFounderDeleteRequest}
+          onFetchUserChats={fetchUserChatsForFounder}
+          onDeleteUserChat={handleFounderDeleteUserChat}
+          onModerateUser={handleFounderModerateUser}
         />
       )}
 

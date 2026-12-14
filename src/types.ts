@@ -28,11 +28,15 @@ export interface Message {
   mediaProgress?: number;
 }
 
+export type ModerationStatus = 'active' | 'warned' | 'suspended';
+
 export interface Chat {
   id: string;
   title: string;
   messages: Message[];
   createdAt: number;
+  updatedAt?: number;
+  userId?: string;
 }
 
 export interface ApiKeys {

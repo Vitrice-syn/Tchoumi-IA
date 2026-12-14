@@ -1,9 +1,22 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
+    // Global safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
     // Helper Functions
     function isAuthenticated() {
       return request.auth != null && request.auth.token.email_verified == true;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
     }
 
     function isValidId(id) {
@@ -18,19 +31,76 @@ service cloud.firestore {
       return isAuthenticated() && request.auth.token.email == 'ronysite4@gmail.com';
     }
 
-    // User profiles
-    match /users/{userId} {
-      allow read: if isOwner(userId) || isFounder();
-      allow create, update: if isOwner(userId) || isFounder();
+    function isNotSuspended(userId) {
+      return !exists(/databases/$(database)/documents/users/$(userId))
+        || !('moderationStatus' in get(/databases/$(database)/documents/users/$(userId)).data)
+        || get(/databases/$(database)/documents/users/$(userId)).data.moderationStatus != 'suspended';
+    }
 
-      // User's chats
+    function isValidUserProfile(d, userId) {
+      return d.keys().hasOnly([
+          'uid', 'email', 'displayName', 'photoURL', 'plan', 'createdAt',
+          'lastLogin', 'workspaceLinked', 'activeSubscriptionProof',
+          'moderationStatus', 'moderationReason', 'moderatedAt', 'moderatedBy'
+        ])
+        && (!('uid' in d) || d.uid == userId)
+        && (!('email' in d) || (d.email is string && d.email.size() <= 160))
+        && (!('displayName' in d) || (d.displayName is string && d.displayName.size() <= 160))
+        && (!('photoURL' in d) || (d.photoURL is string && d.photoURL.size() <= 1024))
+        && (!('plan' in d) || d.plan in ['free', 'plus', 'pro', 'ultra'])
+        && (!('workspaceLinked' in d) || d.workspaceLinked is bool)
+        && (!('moderationStatus' in d) || d.moderationStatus in ['active', 'warned', 'suspended'])
+        && (!('moderationReason' in d) || (d.moderationReason is string && d.moderationReason.size() <= 500))
+        && (!('moderatedAt' in d) || d.moderatedAt is number)
+        && (!('moderatedBy' in d) || (d.moderatedBy is string && d.moderatedBy.size() <= 160));
+    }
+
+    function isValidChat(d, userId) {
+      return d.keys().hasAll(['userId'])
+        && d.keys().hasOnly(['id', 'userId', 'title', 'messages', 'createdAt', 'updatedAt'])
+        && d.userId == userId
+        && (!('id' in d) || (d.id is string && d.id.size() <= 128))
+        && (!('title' in d) || (d.title is string && d.title.size() <= 300))
+        && (!('messages' in d) || (d.messages is list && d.messages.size() <= 2000))
+        && (!('createdAt' in d) || d.createdAt is number)
+        && (!('updatedAt' in d) || d.updatedAt is number);
+    }
+
+    // User profiles & moderation
+    match /users/{userId} {
+      allow get: if (isOwner(userId) || isFounder()) && isValidId(userId);
+      allow list: if isFounder();
+      allow create: if isValidId(userId) && isValidUserProfile(incoming(), userId) && (
+        isFounder() || (
+          isOwner(userId)
+          && !('moderationStatus' in incoming())
+          && !('moderationReason' in incoming())
+          && !('moderatedAt' in incoming())
+          && !('moderatedBy' in incoming())
+        )
+      );
+      allow update: if isValidId(userId) && isValidUserProfile(incoming(), userId) && (
+        isFounder() || (
+          isOwner(userId)
+          && !incoming().diff(existing()).affectedKeys().hasAny([
+            'moderationStatus', 'moderationReason', 'moderatedAt', 'moderatedBy'
+          ])
+        )
+      );
+      allow delete: if isFounder() && isValidId(userId);
+
+      // User's chats (owner can read/write unless suspended; founder can read & delete for moderation)
       match /chats/{chatId} {
-        allow read, write: if isOwner(userId);
+        allow get: if (isOwner(userId) || isFounder()) && isValidId(chatId);
+        allow list: if isOwner(userId) || isFounder();
+        allow create: if isOwner(userId) && isValidId(chatId) && isNotSuspended(userId) && isValidChat(incoming(), userId);
+        allow update: if isOwner(userId) && isValidId(chatId) && isNotSuspended(userId) && isValidChat(incoming(), userId);
+        allow delete: if (isOwner(userId) || isFounder()) && isValidId(chatId);
       }
     }
 
     function isValidSubscriptionRequestCreate(requestId) {
-      let d = request.resource.data;
+      let d = incoming();
       return isAuthenticated()
         && isValidId(requestId)
         && request.auth.token.email is string
@@ -61,29 +131,26 @@ service cloud.firestore {
 
     // Pro users registry (verified by email, managed only by Founder)
     match /pro_users/{email} {
-      allow read: if isAuthenticated() && (
+      allow get: if isAuthenticated() && (
         request.auth.token.email.lower() == email.lower() || isFounder()
       );
+      allow list: if isFounder();
       allow create, update, delete: if isFounder();
     }
 
     // Subscription requests submitted by signed-in Google users, managed by Founder
     match /subscription_requests/{requestId} {
       allow create: if isValidSubscriptionRequestCreate(requestId);
-      allow read: if isFounder() || (isAuthenticated() && resource.data.uid == request.auth.uid);
+      allow get: if isFounder() || (isAuthenticated() && existing().uid == request.auth.uid);
+      allow list: if isFounder() || (isAuthenticated() && existing().uid == request.auth.uid);
       allow update: if isFounder() || (
         isAuthenticated()
-        && resource.data.uid == request.auth.uid
-        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['chariowStatus', 'saspayStatus', 'processedAt'])
-        && (!('chariowStatus' in request.resource.data) || request.resource.data.chariowStatus in ['pending', 'paid', 'failed'])
-        && (!('saspayStatus' in request.resource.data) || request.resource.data.saspayStatus in ['pending', 'paid', 'failed'])
+        && existing().uid == request.auth.uid
+        && incoming().diff(existing()).affectedKeys().hasOnly(['chariowStatus', 'saspayStatus', 'processedAt'])
+        && (!('chariowStatus' in incoming()) || incoming().chariowStatus in ['pending', 'paid', 'failed'])
+        && (!('saspayStatus' in incoming()) || incoming().saspayStatus in ['pending', 'paid', 'failed'])
       );
       allow delete: if isFounder();
-    }
-
-    // Default deny
-    match /{document=**} {
-      allow read, write: if false;
     }
   }
 }

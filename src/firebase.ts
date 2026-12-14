@@ -1,7 +1,8 @@
 import { initializeApp } from 'firebase/app';
 import { getAuth, GoogleAuthProvider, signInWithPopup, signOut, onAuthStateChanged, User as FirebaseUser } from 'firebase/auth';
-import { getFirestore, doc, setDoc, getDoc, collection, query, orderBy, onSnapshot, addDoc, deleteDoc, writeBatch, serverTimestamp, getDocFromServer } from 'firebase/firestore';
+import { getFirestore, doc, setDoc, getDoc, getDocs, collection, query, orderBy, limit, onSnapshot, addDoc, deleteDoc, writeBatch, serverTimestamp, getDocFromServer } from 'firebase/firestore';
 import firebaseConfig from '../firebase-applet-config.json';
+import type { Chat, ModerationStatus } from './types';
 
 // Initialize Firebase
 const app = initializeApp(firebaseConfig);
@@ -203,3 +204,76 @@ export function handleFirestoreError(error: unknown, operationType: OperationTyp
   console.error('Firestore Error: ', JSON.stringify(errInfo));
   throw new Error(JSON.stringify(errInfo));
 }
+
+// Startup Firestore connectivity check
+async function testConnection() {
+  try {
+    await getDocFromServer(doc(db, 'test', 'connection'));
+  } catch (error) {
+    if (error instanceof Error && error.message.includes('the client is offline')) {
+      console.error('Please check your Firebase configuration.');
+    }
+  }
+}
+void testConnection();
+
+export async function fetchUserChatsForFounder(targetUid: string): Promise<Chat[]> {
+  if (!targetUid) return [];
+  const path = `users/${targetUid}/chats`;
+  try {
+    const q = query(collection(db, 'users', targetUid, 'chats'), limit(60));
+    const snapshot = await getDocs(q);
+    const chats: Chat[] = [];
+    snapshot.forEach((docSnap) => {
+      const data = docSnap.data() as any;
+      chats.push({
+        id: docSnap.id,
+        title: typeof data?.title === 'string' ? data.title : '',
+        messages: Array.isArray(data?.messages) ? data.messages : [],
+        createdAt: typeof data?.createdAt === 'number' ? data.createdAt : 0,
+        updatedAt: typeof data?.updatedAt === 'number' ? data.updatedAt : undefined,
+        userId: typeof data?.userId === 'string' ? data.userId : targetUid,
+      });
+    });
+    chats.sort((a, b) => (b.updatedAt || b.createdAt || 0) - (a.updatedAt || a.createdAt || 0));
+    return chats;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+    return [];
+  }
+}
+
+export async function deleteUserChatAsFounder(targetUid: string, chatId: string): Promise<void> {
+  if (!targetUid || !chatId) return;
+  const path = `users/${targetUid}/chats/${chatId}`;
+  try {
+    await deleteDoc(doc(db, 'users', targetUid, 'chats', chatId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function updateUserModerationAsFounder(
+  targetUid: string,
+  moderationStatus: ModerationStatus,
+  moderationReason: string,
+  founderEmail: string
+): Promise<void> {
+  if (!targetUid) return;
+  const path = `users/${targetUid}`;
+  try {
+    await setDoc(
+      doc(db, 'users', targetUid),
+      sanitizeForFirestore({
+        moderationStatus,
+        moderationReason: moderationReason.trim().slice(0, 500),
+        moderatedAt: Date.now(),
+        moderatedBy: founderEmail,
+      }),
+      { merge: true }
+    );
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+

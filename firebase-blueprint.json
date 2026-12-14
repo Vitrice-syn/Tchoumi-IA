@@ -2,15 +2,30 @@
   "entities": {
     "User": {
       "title": "User",
-      "description": "User profile information",
+      "description": "User profile information and founder moderation state",
       "type": "object",
       "properties": {
         "uid": { "type": "string", "description": "Unique user ID" },
-        "email": { "type": "string", "format": "email" },
-        "displayName": { "type": "string" },
-        "photoURL": { "type": "string", "format": "uri" },
+        "email": { "type": "string", "format": "email", "maxLength": 160 },
+        "displayName": { "type": "string", "maxLength": 160 },
+        "photoURL": { "type": "string", "format": "uri", "maxLength": 1024 },
         "plan": { "type": "string", "enum": ["free", "plus", "pro", "ultra"] },
-        "createdAt": { "type": "string", "format": "date-time" }
+        "createdAt": { "type": "string", "format": "date-time" },
+        "lastLogin": { "type": "string", "format": "date-time" },
+        "workspaceLinked": { "type": "boolean" },
+        "activeSubscriptionProof": { "type": "object" },
+        "moderationStatus": {
+          "type": "string",
+          "enum": ["active", "warned", "suspended"],
+          "description": "Account compliance status managed exclusively by the Founder"
+        },
+        "moderationReason": {
+          "type": "string",
+          "maxLength": 500,
+          "description": "Reason or note explaining a warning or suspension"
+        },
+        "moderatedAt": { "type": "integer" },
+        "moderatedBy": { "type": "string", "maxLength": 160 }
       },
       "required": ["uid", "email"]
     },
@@ -19,11 +34,15 @@
       "description": "Subscription record maintained by founder",
       "type": "object",
       "properties": {
-        "email": { "type": "string", "format": "email" },
+        "email": { "type": "string", "format": "email", "maxLength": 160 },
         "plan": { "type": "string", "enum": ["plus", "pro", "ultra"] },
         "activatedAt": { "type": "integer" },
+        "deactivatedAt": { "type": "integer" },
+        "activatedBy": { "type": "string", "maxLength": 160 },
+        "fullName": { "type": "string", "maxLength": 120 },
+        "phone": { "type": "string", "maxLength": 40 },
         "status": { "type": "string", "enum": ["active", "inactive"] },
-        "notes": { "type": "string" }
+        "notes": { "type": "string", "maxLength": 500 }
       },
       "required": ["email", "status"]
     },
@@ -32,19 +51,21 @@
       "description": "Client subscription request submitted from upgrade form",
       "type": "object",
       "properties": {
-        "id": { "type": "string" },
+        "id": { "type": "string", "maxLength": 128 },
         "fullName": { "type": "string", "minLength": 2, "maxLength": 120 },
         "email": { "type": "string", "format": "email", "maxLength": 160 },
         "phone": { "type": "string", "minLength": 6, "maxLength": 40 },
-        "paymentMethod": { "type": "string", "enum": ["saspay", "orange_money", "mtn_momo", "card", "whatsapp"] },
+        "paymentMethod": { "type": "string", "enum": ["chariow", "saspay", "orange_money", "mtn_momo", "card", "whatsapp"] },
         "plan": { "type": "string", "enum": ["plus", "pro", "ultra"] },
         "priceLabel": { "type": "string", "maxLength": 60 },
         "amountFcfa": { "type": "integer" },
+        "chariowSaleId": { "type": "string", "maxLength": 120 },
+        "chariowStatus": { "type": "string", "enum": ["pending", "paid", "failed"] },
         "saspaySessionId": { "type": "string", "maxLength": 120 },
         "saspayStatus": { "type": "string", "enum": ["pending", "paid", "failed"] },
         "notes": { "type": "string", "maxLength": 500 },
         "status": { "type": "string", "enum": ["pending", "approved", "rejected"] },
-        "uid": { "type": "string" },
+        "uid": { "type": "string", "maxLength": 128 },
         "createdAt": { "type": "integer" },
         "processedAt": { "type": "integer" }
       },
@@ -52,35 +73,23 @@
     },
     "Chat": {
       "title": "Chat",
-      "description": "A conversation session",
+      "description": "A user conversation session containing its messages array",
       "type": "object",
       "properties": {
-        "id": { "type": "string" },
-        "userId": { "type": "string" },
-        "title": { "type": "string" },
+        "id": { "type": "string", "maxLength": 128 },
+        "userId": { "type": "string", "maxLength": 128 },
+        "title": { "type": "string", "maxLength": 300 },
+        "messages": { "type": "array", "description": "Ordered list of conversation turns" },
         "createdAt": { "type": "integer" },
         "updatedAt": { "type": "integer" }
       },
-      "required": ["id", "userId", "createdAt"]
-    },
-    "Message": {
-      "title": "Message",
-      "description": "A single message in a chat",
-      "type": "object",
-      "properties": {
-        "id": { "type": "string" },
-        "chatId": { "type": "string" },
-        "role": { "type": "string", "enum": ["user", "assistant"] },
-        "content": { "type": "string" },
-        "timestamp": { "type": "integer" }
-      },
-      "required": ["id", "chatId", "role", "content", "timestamp"]
+      "required": ["userId"]
     }
   },
   "firestore": {
     "/users/{userId}": {
       "schema": "User",
-      "description": "User profile documents"
+      "description": "User profile and moderation documents"
     },
     "/pro_users/{email}": {
       "schema": "ProUser",
@@ -92,11 +101,7 @@
     },
     "/users/{userId}/chats/{chatId}": {
       "schema": "Chat",
-      "description": "User's chat sessions"
-    },
-    "/users/{userId}/chats/{chatId}/messages/{messageId}": {
-      "schema": "Message",
-      "description": "Messages within a specific chat"
+      "description": "User's chat sessions inspected by owner or founder"
     }
   }
 }

@@ -3,7 +3,7 @@ import { Sidebar } from './components/Sidebar';
 import { ChatArea } from './components/ChatArea';
 import { LoadingScreen } from './components/LoadingScreen';
 import { LiveVoiceModal, VoiceTranscriptTurn } from './components/LiveVoiceModal';
-import { Chat, Message, AppSettings, User, Attachment, UserPlan, ActiveSubscriptionProof } from './types';
+import { Chat, Message, AppSettings, User, Attachment, UserPlan, ActiveSubscriptionProof, ModerationStatus } from './types';
 import { callGeminiStream, generateImage, generateVideo, downloadSocialVideo, formatFriendlyErrorMessage } from './lib/ai';
 import { TCHOUMI_MODELS, PLAN_RANK, getModelById, getPlanById, hasPlanAccess } from './lib/models';
 import { shouldTriggerVideoDownload } from './lib/socialVideo';
@@ -139,6 +139,8 @@ export default function App() {
   const [requestedUpgradePlan, setRequestedUpgradePlan] = useState<UserPlan | null>(null);
   const [founderPlan, setFounderPlan] = useState<UserPlan>('free');
   const [saspayPlan, setSaspayPlan] = useState<UserPlan>('free');
+  const [moderationStatus, setModerationStatus] = useState<ModerationStatus>('active');
+  const [moderationReason, setModerationReason] = useState<string | null>(null);
   const [paymentBanner, setPaymentBanner] = useState<string | null>(null);
   const [dailyUsage, setDailyUsage] = useState<DailyUsage>(() => getDailyUsage(null));
   const [activeChatId, setActiveChatId] = useState<string | null>(null);
@@ -254,6 +256,8 @@ export default function App() {
         setUser(null);
         setFounderPlan('free');
         setSaspayPlan('free');
+        setModerationStatus('active');
+        setModerationReason(null);
         setDailyUsage(getDailyUsage(null));
         setSettings(prev => ({ ...prev, plan: 'free' }));
       }
@@ -407,6 +411,36 @@ export default function App() {
     });
 
     return () => unsubPro();
+  }, [user]);
+
+  // Listen to user's moderation status from /users/{uid}
+  useEffect(() => {
+    if (!user?.uid) {
+      setModerationStatus('active');
+      setModerationReason(null);
+      return;
+    }
+    const isFounderAccount = user.email?.toLowerCase().trim() === 'ronysite4@gmail.com';
+    const userRef = doc(db, 'users', user.uid);
+    const unsubUser = onSnapshot(
+      userRef,
+      (snap) => {
+        if (!snap.exists()) return;
+        const data = snap.data() as any;
+        const rawStatus = data?.moderationStatus;
+        if (!isFounderAccount && (rawStatus === 'warned' || rawStatus === 'suspended')) {
+          setModerationStatus(rawStatus);
+          setModerationReason(typeof data?.moderationReason === 'string' && data.moderationReason.trim() ? data.moderationReason.trim() : null);
+        } else {
+          setModerationStatus('active');
+          setModerationReason(null);
+        }
+      },
+      () => {
+        // Do not crash app on transient listener errors
+      }
+    );
+    return () => unsubUser();
   }, [user]);
 
   const applyVerifiedSasPayProof = useCallback(
@@ -622,6 +656,14 @@ export default function App() {
   };
 
   const handleSendMessage = async (content: string, attachments?: Attachment[], overrideMessages?: Message[]) => {
+    if (moderationStatus === 'suspended') {
+      setError(
+        settings.language === 'en'
+          ? `Your account has been suspended by Tchoumi AI administration.${moderationReason ? ` Reason: ${moderationReason}` : ''}`
+          : `Votre compte a été suspendu par l'administration Tchoumi IA.${moderationReason ? ` Motif : ${moderationReason}` : ''}`
+      );
+      return;
+    }
     let currentChatId = activeChatId;
     let currentChatObj = activeChat;
     setWasInterrupted(false);
@@ -1427,6 +1469,14 @@ export default function App() {
           onEditMessage={handleEditMessage}
           onRetry={handleRetryMessage}
           onOpenLiveVoice={() => {
+            if (moderationStatus === 'suspended') {
+              setError(
+                settings.language === 'en'
+                  ? `Your account has been suspended by Tchoumi AI administration.${moderationReason ? ` Reason: ${moderationReason}` : ''}`
+                  : `Votre compte a été suspendu par l'administration Tchoumi IA.${moderationReason ? ` Motif : ${moderationReason}` : ''}`
+              );
+              return;
+            }
             const currentPlan: UserPlan = settings.plan || 'free';
             const voiceQuota = checkQuotaExceeded(currentPlan, 'voice', user?.uid);
             if (!voiceQuota.allowed) {
@@ -1451,6 +1501,8 @@ export default function App() {
           }}
           onConnectWorkspace={handleConnectWorkspace}
           onDisconnectWorkspace={handleDisconnectWorkspace}
+          moderationStatus={moderationStatus}
+          moderationReason={moderationReason}
         />
       </main>
 
