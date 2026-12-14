@@ -115,11 +115,17 @@
   animation: gemini-spin 2.8s cubic-bezier(0.4, 0, 0.2, 1) infinite;
 }
 
+.tchoumi-orbit-spin {
+  transform-origin: 16px 16px;
+  animation: gemini-spin 2.2s linear infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .gemini-shimmer-bar {
     animation: none;
   }
-  .gemini-star-active {
+  .gemini-star-active,
+  .tchoumi-orbit-spin {
     animation: none;
   }
 }

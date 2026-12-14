@@ -9,10 +9,11 @@ import {
   Table as TableIcon, Volume2, Sparkle, BarChart3,
   Brain, Link2, CheckCircle2, Sliders, ExternalLink, Radio,
   Layers, Eye, EyeOff, RefreshCw, FileSpreadsheet, Mail, MessageSquare,
-  Crown, Zap, ShieldCheck, Star, CreditCard, Calendar
+  Crown, Zap, ShieldCheck, Star, CreditCard, Calendar, Maximize2, Minimize2
 } from 'lucide-react';
 import { Message, AppSettings, ModelProvider, Attachment, ConnectedApp, UserPlan, SubscriptionRequest, ActiveSubscriptionProof } from '../types';
 import { MessageItem } from './MessageItem';
+import { TchoumiLogo } from './TchoumiLogo';
 import { AI_NAME, AI_AVATAR_URL } from '../constants';
 import { translations } from '../lib/translations';
 import { TCHOUMI_MODELS, TCHOUMI_PLANS, PLAN_LIMITS, getModelById, getPlanById, hasPlanAccess } from '../lib/models';
@@ -114,7 +115,33 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
   const [upgradeTargetPlan, setUpgradeTargetPlan] = useState<UserPlan>('pro');
   const [upgradeNotification, setUpgradeNotification] = useState<string | null>(null);
   const [showModelMenu, setShowModelMenu] = useState(false);
+  const [isComposerMultiline, setIsComposerMultiline] = useState(false);
+  const [isComposerExpanded, setIsComposerExpanded] = useState(false);
   const modelMenuRef = useRef<HTMLDivElement>(null);
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
+
+  useEffect(() => {
+    const el = textareaRef.current;
+    if (!el) return;
+
+    if (!input) {
+      el.style.height = '';
+      setIsComposerMultiline(false);
+      setIsComposerExpanded(false);
+      return;
+    }
+
+    el.style.height = 'auto';
+    const scrollH = el.scrollHeight;
+    const maxH = isComposerExpanded ? 340 : 190;
+    el.style.height = `${Math.min(scrollH, maxH)}px`;
+
+    if (input.includes('\n') || scrollH > 46 || isComposerExpanded) {
+      setIsComposerMultiline(true);
+    } else if (scrollH <= 38 && !isComposerExpanded) {
+      setIsComposerMultiline(false);
+    }
+  }, [input, isComposerExpanded]);
 
   const effectivePlan: UserPlan = settings.plan || 'free';
   const activeModelDef = getModelById(settings.selectedModel);
@@ -648,6 +675,8 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
 
       onSendMessage(finalContent, attachmentsData);
       setInput('');
+      setIsComposerMultiline(false);
+      setIsComposerExpanded(false);
       setAttachedFiles([]);
     }
   };
@@ -2271,21 +2300,9 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
               initial={{ scale: 0.9, opacity: 0 }}
               animate={{ scale: 1, opacity: 1 }}
               transition={{ duration: 0.25 }}
-              className="mb-4"
+              className="mb-4 flex justify-center"
             >
-              <svg viewBox="0 0 24 24" fill="none" aria-hidden="true" className="w-11 h-11 mx-auto">
-                <defs>
-                  <linearGradient id="welcomeStarGrad" x1="2" y1="2" x2="22" y2="22" gradientUnits="userSpaceOnUse">
-                    <stop offset="0%" stopColor="#60a5fa" />
-                    <stop offset="50%" stopColor="#818cf8" />
-                    <stop offset="100%" stopColor="#34d399" />
-                  </linearGradient>
-                </defs>
-                <path
-                  d="M12 2C12.35 7.45 16.55 11.65 22 12C16.55 12.35 12.35 16.55 12 22C11.65 16.55 7.45 12.35 2 12C7.45 11.65 11.65 7.45 12 2Z"
-                  fill="url(#welcomeStarGrad)"
-                />
-              </svg>
+              <TchoumiLogo size="lg" />
             </motion.div>
 
             <div className="space-y-2.5 max-w-xl mx-auto mb-8">
@@ -2372,19 +2389,7 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
             {isLoading && (messages.length === 0 || messages[messages.length - 1].role !== 'assistant') && (
               <div className="w-full space-y-3 py-1">
                 <div className="flex items-center gap-2.5">
-                  <svg viewBox="0 0 24 24" fill="none" aria-hidden="true" className="w-5 h-5 shrink-0 gemini-star-active">
-                    <defs>
-                      <linearGradient id="geminiLoadingGrad" x1="2" y1="2" x2="22" y2="22" gradientUnits="userSpaceOnUse">
-                        <stop offset="0%" stopColor="#60a5fa" />
-                        <stop offset="55%" stopColor="#818cf8" />
-                        <stop offset="100%" stopColor="#38bdf8" />
-                      </linearGradient>
-                    </defs>
-                    <path
-                      d="M12 2C12.35 7.45 16.55 11.65 22 12C16.55 12.35 12.35 16.55 12 22C11.65 16.55 7.45 12.35 2 12C7.45 11.65 11.65 7.45 12 2Z"
-                      fill="url(#geminiLoadingGrad)"
-                    />
-                  </svg>
+                  <TchoumiLogo size="sm" active />
                   <span className="text-xs sm:text-[13px] font-medium text-gray-300 tracking-wide">
                     Tchoumi IA réfléchit...
                   </span>
@@ -2543,7 +2548,15 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
             )}
           </AnimatePresence>
 
-          <form onSubmit={handleSubmit} className="relative group bg-[#181a21] border border-white/[0.1] focus-within:border-indigo-400/50 rounded-full shadow-2xl transition-all px-2 py-1 sm:px-3.5 sm:py-2">
+          <form
+            onSubmit={handleSubmit}
+            className={cn(
+              "relative group bg-[#181a21] border border-white/[0.1] focus-within:border-indigo-400/50 shadow-2xl transition-all duration-200",
+              isComposerMultiline || isComposerExpanded
+                ? "rounded-[24px] px-3.5 pt-3 pb-2.5 sm:px-4 sm:pt-3.5 sm:pb-3"
+                : "rounded-full px-2 py-1 sm:px-3.5 sm:py-2"
+            )}
+          >
             <input
               type="file"
               ref={fileInputRef}
@@ -2552,71 +2565,122 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
               multiple
               accept="image/*,video/*,audio/*,.pdf,.doc,.docx,.txt,.csv,.json,.xlsx,.xls,.tsv"
             />
-            <div className="flex items-center gap-1 sm:gap-2">
-              <div className="flex items-center">
-                <button
-                  type="button"
-                  onClick={handleFileClick}
-                  className="w-8 h-8 sm:w-9 sm:h-9 flex items-center justify-center text-gray-400 hover:text-white hover:bg-white/[0.07] rounded-full transition-colors shrink-0 cursor-pointer"
-                  title={settings.language === 'en' ? "Attach file (Image, Doc, CSV, JSON...)" : "Ajouter un fichier (Image, Document, CSV, JSON...)"}
-                >
-                  <Plus size={18} className="sm:w-5 sm:h-5" strokeWidth={2.2} />
-                </button>
-              </div>
-              
-              <div className="relative flex-1">
-                <textarea
-                  rows={1}
-                  value={input}
-                  onChange={(e) => setInput(e.target.value)}
-                  onKeyDown={handleKeyDown}
-                  placeholder={t.placeholder}
-                  className="w-full py-1 sm:py-1.5 bg-transparent outline-none transition-all resize-none text-white placeholder:text-gray-400 leading-snug sm:leading-relaxed text-[16px] sm:text-sm md:text-base min-h-[30px] sm:min-h-[38px] max-h-[160px]"
-                />
-              </div>
-
-              <div className="flex items-center gap-0.5 sm:gap-1.5">
-                <button
-                  type="button"
-                  onClick={toggleListening}
+            {(() => {
+              const isMultilineLayout = isComposerMultiline || isComposerExpanded;
+              return (
+                <div
                   className={cn(
-                    "w-8 h-8 sm:w-9 sm:h-9 flex items-center justify-center rounded-full transition-colors shrink-0 cursor-pointer",
-                    isListening ? "bg-red-500 text-white animate-pulse" : "text-gray-400 hover:text-white hover:bg-white/[0.07]"
+                    "flex flex-wrap items-center",
+                    isMultilineLayout ? "gap-y-2 gap-x-2" : "gap-1 sm:gap-2"
                   )}
-                  title={settings.language === 'en' ? "Voice message" : "Message vocal"}
                 >
-                  {isListening ? <MicOff size={16} /> : <Mic size={16} />}
-                </button>
-                {(input.trim() || attachedFiles.length > 0) ? (
-                  <button
-                    type="submit"
-                    disabled={isLoading}
+                  {/* Attach button (+): left of input on 1-line, bottom-left when multiline */}
+                  <div className={cn("flex items-center", isMultilineLayout ? "order-2" : "order-1")}>
+                    <button
+                      type="button"
+                      onClick={handleFileClick}
+                      className="w-8 h-8 sm:w-9 sm:h-9 flex items-center justify-center text-gray-400 hover:text-white hover:bg-white/[0.07] rounded-full transition-colors shrink-0 cursor-pointer"
+                      title={settings.language === 'en' ? "Attach file (Image, Doc, CSV, JSON...)" : "Ajouter un fichier (Image, Document, CSV, JSON...)"}
+                    >
+                      <Plus size={18} className="sm:w-5 sm:h-5" strokeWidth={2.2} />
+                    </button>
+                  </div>
+
+                  {/* Textarea wrapper: center on 1-line, full top row when multiline */}
+                  <div
                     className={cn(
-                      "rounded-full transition-all active:scale-95 shrink-0 flex items-center justify-center w-8 h-8 sm:w-9 sm:h-9 cursor-pointer",
-                      isLoading ? "bg-white/10 text-gray-500 cursor-not-allowed" : "bg-white text-black hover:bg-gray-200"
+                      "relative flex items-start",
+                      isMultilineLayout ? "order-1 basis-full w-full" : "order-2 flex-1 min-w-0"
                     )}
-                    title={settings.language === 'en' ? "Send message" : "Envoyer"}
                   >
-                    <ArrowUp size={16} strokeWidth={2.5} />
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={() => onOpenLiveVoice?.()}
-                    disabled={isLoading}
+                    <textarea
+                      ref={textareaRef}
+                      rows={1}
+                      value={input}
+                      onChange={(e) => setInput(e.target.value)}
+                      onKeyDown={handleKeyDown}
+                      placeholder={t.placeholder}
+                      className={cn(
+                        "w-full bg-transparent outline-none resize-none text-white placeholder:text-gray-400 text-[16px] sm:text-sm md:text-base scrollbar-thin scrollbar-thumb-white/10",
+                        isMultilineLayout
+                          ? cn(
+                              "py-0.5 pr-9 leading-relaxed overflow-y-auto",
+                              isComposerExpanded ? "min-h-[160px] max-h-[340px]" : "min-h-[52px] max-h-[190px]"
+                            )
+                          : "py-1 sm:py-1.5 leading-snug sm:leading-relaxed min-h-[30px] sm:min-h-[38px] max-h-[160px] overflow-y-hidden"
+                      )}
+                    />
+                    {isMultilineLayout && (
+                      <button
+                        type="button"
+                        onClick={() => setIsComposerExpanded((prev) => !prev)}
+                        className="absolute top-0 right-0 w-7 h-7 flex items-center justify-center rounded-full text-gray-400 hover:text-white hover:bg-white/[0.08] transition-colors cursor-pointer"
+                        title={
+                          isComposerExpanded
+                            ? settings.language === 'en' ? 'Collapse editor' : 'Réduire la zone de saisie'
+                            : settings.language === 'en' ? 'Expand editor' : 'Agrandir la zone de saisie'
+                        }
+                        aria-label={
+                          isComposerExpanded
+                            ? settings.language === 'en' ? 'Collapse editor' : 'Réduire la zone de saisie'
+                            : settings.language === 'en' ? 'Expand editor' : 'Agrandir la zone de saisie'
+                        }
+                      >
+                        {isComposerExpanded ? <Minimize2 size={14} /> : <Maximize2 size={14} />}
+                      </button>
+                    )}
+                  </div>
+
+                  {/* Right actions: Mic + Send / Voice */}
+                  <div
                     className={cn(
-                      "rounded-full transition-all active:scale-95 shrink-0 flex items-center justify-center w-8 h-8 sm:w-9 sm:h-9 cursor-pointer",
-                      isLoading
-                        ? "bg-white/10 text-gray-500 cursor-not-allowed"
-                        : "bg-white text-black hover:bg-gray-200 shadow-sm"
+                      "order-3 flex items-center",
+                      isMultilineLayout ? "ml-auto gap-1 sm:gap-1.5" : "gap-0.5 sm:gap-1.5"
                     )}
-                    title={settings.language === 'en' ? "Start Tchoumi Voice (Live Conversation)" : "Démarrer Tchoumi Voice (Discussion vocale en direct)"}
                   >
-                    <AudioLines size={16} strokeWidth={2.2} />
-                  </button>
-                )}
-              </div>
-            </div>
+                    <button
+                      type="button"
+                      onClick={toggleListening}
+                      className={cn(
+                        "w-8 h-8 sm:w-9 sm:h-9 flex items-center justify-center rounded-full transition-colors shrink-0 cursor-pointer",
+                        isListening ? "bg-red-500 text-white animate-pulse" : "text-gray-400 hover:text-white hover:bg-white/[0.07]"
+                      )}
+                      title={settings.language === 'en' ? "Voice message" : "Message vocal"}
+                    >
+                      {isListening ? <MicOff size={16} /> : <Mic size={16} />}
+                    </button>
+                    {(input.trim() || attachedFiles.length > 0) ? (
+                      <button
+                        type="submit"
+                        disabled={isLoading}
+                        className={cn(
+                          "rounded-full transition-all active:scale-95 shrink-0 flex items-center justify-center w-8 h-8 sm:w-9 sm:h-9 cursor-pointer shadow-md",
+                          isLoading ? "bg-white/10 text-gray-500 cursor-not-allowed" : "bg-[#2563eb] text-white hover:bg-[#3b82f6]"
+                        )}
+                        title={settings.language === 'en' ? "Send message" : "Envoyer"}
+                      >
+                        <ArrowUp size={16} strokeWidth={2.5} />
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => onOpenLiveVoice?.()}
+                        disabled={isLoading}
+                        className={cn(
+                          "rounded-full transition-all active:scale-95 shrink-0 flex items-center justify-center w-8 h-8 sm:w-9 sm:h-9 cursor-pointer",
+                          isLoading
+                            ? "bg-white/10 text-gray-500 cursor-not-allowed"
+                            : "bg-white text-black hover:bg-gray-200 shadow-sm"
+                        )}
+                        title={settings.language === 'en' ? "Start Tchoumi Voice (Live Conversation)" : "Démarrer Tchoumi Voice (Discussion vocale en direct)"}
+                      >
+                        <AudioLines size={16} strokeWidth={2.2} />
+                      </button>
+                    )}
+                  </div>
+                </div>
+              );
+            })()}
           </form>
           <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1 mt-1.5 sm:mt-2 text-[10px] sm:text-[11px] text-gray-500">
             <span>{AI_NAME} · {t.disclaimer}</span>

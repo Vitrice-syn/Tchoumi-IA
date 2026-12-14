@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import { Chat, User, UserPlan, Language } from '../types';
 import { AI_NAME } from '../constants';
+import { TchoumiLogo } from './TchoumiLogo';
 import { translations } from '../lib/translations';
 import { cn } from '../lib/utils';
 import { logout } from '../firebase';
@@ -35,25 +36,6 @@ interface SidebarProps {
   onLogin?: () => void;
   onClose?: () => void;
 }
-
-const SidebarStarIcon: React.FC = () => {
-  const gradId = React.useId();
-  return (
-    <svg viewBox="0 0 24 24" fill="none" aria-hidden="true" className="w-6 h-6 shrink-0">
-      <defs>
-        <linearGradient id={gradId} x1="2" y1="2" x2="22" y2="22" gradientUnits="userSpaceOnUse">
-          <stop offset="0%" stopColor="#60a5fa" />
-          <stop offset="50%" stopColor="#818cf8" />
-          <stop offset="100%" stopColor="#34d399" />
-        </linearGradient>
-      </defs>
-      <path
-        d="M12 2C12.35 7.45 16.55 11.65 22 12C16.55 12.35 12.35 16.55 12 22C11.65 16.55 7.45 12.35 2 12C7.45 11.65 11.65 7.45 12 2Z"
-        fill={`url(#${gradId})`}
-      />
-    </svg>
-  );
-};
 
 export const Sidebar: React.FC<SidebarProps> = ({
   chats,
@@ -261,7 +243,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
       {/* Top Gemini-style Header */}
       <div className="px-4 pt-3.5 pb-2.5 flex items-center justify-between gap-2 shrink-0">
         <div className="flex items-center gap-2.5 min-w-0">
-          <SidebarStarIcon />
+          <TchoumiLogo size="md" />
           <span className="text-[17px] font-semibold tracking-tight text-white whitespace-nowrap truncate">
             {AI_NAME}
           </span>

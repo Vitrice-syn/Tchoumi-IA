@@ -16,6 +16,7 @@ import { cn } from '../lib/utils';
 import { motion, AnimatePresence } from 'motion/react';
 import { DataChartRenderer, ChartDataPayload } from './DataChartRenderer';
 import { MediaGenerationLoader } from './MediaGenerationLoader';
+import { TchoumiLogo } from './TchoumiLogo';
 
 interface MessageItemProps {
   message: Message;
@@ -25,34 +26,6 @@ interface MessageItemProps {
   isStreaming?: boolean;
   language?: Language;
 }
-
-const GeminiSparkle: React.FC<{ active?: boolean; className?: string }> = ({ active = false, className }) => {
-  const gradId = React.useId();
-  return (
-    <svg
-      viewBox="0 0 24 24"
-      fill="none"
-      aria-hidden="true"
-      className={cn(
-        "w-5 h-5 shrink-0",
-        active && "gemini-star-active",
-        className
-      )}
-    >
-      <defs>
-        <linearGradient id={gradId} x1="2" y1="2" x2="22" y2="22" gradientUnits="userSpaceOnUse">
-          <stop offset="0%" stopColor="#60a5fa" />
-          <stop offset="55%" stopColor="#818cf8" />
-          <stop offset="100%" stopColor="#38bdf8" />
-        </linearGradient>
-      </defs>
-      <path
-        d="M12 2C12.35 7.45 16.55 11.65 22 12C16.55 12.35 12.35 16.55 12 22C11.65 16.55 7.45 12.35 2 12C7.45 11.65 11.65 7.45 12 2Z"
-        fill={`url(#${gradId})`}
-      />
-    </svg>
-  );
-};
 
 const TableRenderer: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const tableRef = React.useRef<HTMLTableElement>(null);
@@ -744,7 +717,7 @@ export const MessageItem: React.FC<MessageItemProps> = ({
             {(isThinkingPhase || hasThoughts || isStreaming) && (
               <div className="not-prose mb-2.5">
                 <div className="flex items-center gap-2.5">
-                  <GeminiSparkle active={isThinkingPhase || isStreaming} />
+                  <TchoumiLogo size="sm" active={isThinkingPhase || isStreaming} />
                   {hasThoughts ? (
                     <button
                       type="button"
