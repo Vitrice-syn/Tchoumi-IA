@@ -216,8 +216,24 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
   const [founderActionMsg, setFounderActionMsg] = useState<string | null>(null);
 
   const [attachedFiles, setAttachedFiles] = useState<File[]>([]);
+  const [attachedPreviewUrls, setAttachedPreviewUrls] = useState<string[]>([]);
   const [autocompleteSuggestions, setAutocompleteSuggestions] = useState<string[]>([]);
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  const isImageAttachment = (file: File) =>
+    file.type.startsWith('image/') || /\.(png|jpe?g|gif|webp|bmp|svg|avif)$/i.test(file.name);
+
+  useEffect(() => {
+    const urls = attachedFiles.map((file) =>
+      isImageAttachment(file) ? URL.createObjectURL(file) : ''
+    );
+    setAttachedPreviewUrls(urls);
+    return () => {
+      urls.forEach((url) => {
+        if (url) URL.revokeObjectURL(url);
+      });
+    };
+  }, [attachedFiles]);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const recognitionRef = useRef<any>(null);
   const t = translations[settings.language].chat;
@@ -534,6 +550,25 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
 
   const removeFile = (index: number) => {
     setAttachedFiles(prev => prev.filter((_, i) => i !== index));
+  };
+
+  const handleComposerPaste = (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
+    const items = Array.from(e.clipboardData?.items || []);
+    const pastedImages: File[] = [];
+    for (const item of items) {
+      if (item.kind === 'file' && item.type.startsWith('image/')) {
+        const file = item.getAsFile();
+        if (file) pastedImages.push(file);
+      }
+    }
+    if (pastedImages.length > 0) {
+      e.preventDefault();
+      if (!isLoggedIn && onLogin) {
+        onLogin();
+        return;
+      }
+      setAttachedFiles(prev => [...prev, ...pastedImages]);
+    }
   };
 
   useEffect(() => {
@@ -2531,44 +2566,12 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
               </motion.div>
             )}
 
-            {attachedFiles.length > 0 && (
-              <motion.div
-                initial={{ opacity: 0, y: 8 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, y: 8 }}
-                className="absolute -top-20 sm:-top-24 left-1 right-1 flex gap-1.5 sm:gap-2 overflow-x-auto pb-2 z-20 scrollbar-hide"
-              >
-                {attachedFiles.map((file, idx) => (
-                  <div key={idx} className="bg-[#181a21] border border-white/15 p-1.5 sm:p-2 rounded-xl flex items-center gap-1.5 sm:gap-2 min-w-[110px] sm:min-w-[120px] max-w-[180px] sm:max-w-[200px] shadow-lg group relative">
-                    <div className="w-6 h-6 sm:w-8 sm:h-8 rounded-lg bg-indigo-500/15 flex items-center justify-center text-indigo-400 shrink-0">
-                      {file.type.startsWith('image/') ? <ImageIcon size={13} className="sm:w-4 sm:h-4" /> : 
-                       file.type.startsWith('video/') ? <Video size={13} className="sm:w-4 sm:h-4" /> : 
-                       file.name.match(/\.(csv|json|xlsx|tsv)$/i) ? <BarChart3 size={13} className="sm:w-4 sm:h-4" /> : <FileText size={13} className="sm:w-4 sm:h-4" />}
-                    </div>
-                    <div className="flex flex-col min-w-0">
-                      <span className="text-[9px] sm:text-[10px] text-white truncate font-medium">{file.name}</span>
-                      <span className="text-[7.5px] sm:text-[8px] text-gray-500 uppercase">{(file.size / 1024).toFixed(0)} KB</span>
-                    </div>
-                    <button 
-                      onClick={() => removeFile(idx)}
-                      className="absolute -top-1 -right-1 w-4 h-4 sm:w-5 sm:h-5 bg-red-500 text-white rounded-full flex items-center justify-center shadow-lg opacity-90 sm:opacity-0 group-hover:opacity-100 transition-opacity"
-                    >
-                      <X size={9} className="sm:w-2.5 sm:h-2.5" />
-                    </button>
-                  </div>
-                ))}
-              </motion.div>
-            )}
-
             {autocompleteSuggestions.length > 0 && (
               <motion.div
                 initial={{ opacity: 0, y: 8 }}
                 animate={{ opacity: 1, y: 0 }}
                 exit={{ opacity: 0, y: 8 }}
-                className={cn(
-                  "absolute left-1 right-1 flex flex-col gap-1 z-20",
-                  attachedFiles.length > 0 ? "-top-40 sm:-top-48" : "-top-20 sm:-top-24"
-                )}
+                className="absolute bottom-full mb-2 left-1 right-1 flex flex-col gap-1 z-20"
               >
                 {autocompleteSuggestions.map((suggestion, idx) => (
                   <button
@@ -2639,8 +2642,8 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
             onSubmit={handleSubmit}
             className={cn(
               "relative group bg-[#181a21] border border-white/[0.1] focus-within:border-indigo-400/50 shadow-2xl transition-all duration-200",
-              isComposerMultiline || isComposerExpanded
-                ? "rounded-[24px] px-3.5 pt-3 pb-2.5 sm:px-4 sm:pt-3.5 sm:pb-3"
+              isComposerMultiline || isComposerExpanded || attachedFiles.length > 0
+                ? "rounded-[26px] px-3.5 pt-3.5 pb-2.5 sm:px-4 sm:pt-4 sm:pb-3"
                 : "rounded-full px-2 py-1 sm:px-3.5 sm:py-2"
             )}
           >
@@ -2652,17 +2655,82 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
               multiple
               accept="image/*,video/*,audio/*,.pdf,.doc,.docx,.txt,.csv,.json,.xlsx,.xls,.tsv"
             />
+            {attachedFiles.length > 0 && (
+              <div className="flex items-center gap-2.5 overflow-x-auto pb-3 scrollbar-hide">
+                {attachedFiles.map((file, idx) =>
+                  isImageAttachment(file) ? (
+                    <div
+                      key={`${file.name}-${file.size}-${idx}`}
+                      className="relative group/thumb shrink-0 w-20 h-20 sm:w-[88px] sm:h-[88px] rounded-2xl overflow-hidden bg-white/[0.05] border border-white/10 shadow-md"
+                    >
+                      {attachedPreviewUrls[idx] ? (
+                        <img
+                          src={attachedPreviewUrls[idx]}
+                          alt={file.name}
+                          className="w-full h-full object-cover"
+                        />
+                      ) : (
+                        <div className="w-full h-full flex items-center justify-center text-gray-400">
+                          <ImageIcon size={20} />
+                        </div>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => removeFile(idx)}
+                        className="absolute top-1.5 right-1.5 w-5 h-5 rounded-full bg-black/75 hover:bg-black text-white border border-white/20 flex items-center justify-center shadow-md opacity-95 sm:opacity-0 sm:group-hover/thumb:opacity-100 focus:opacity-100 transition-opacity cursor-pointer"
+                        title={settings.language === 'en' ? 'Remove attachment' : 'Retirer la pièce jointe'}
+                        aria-label={settings.language === 'en' ? 'Remove attachment' : 'Retirer la pièce jointe'}
+                      >
+                        <X size={11} strokeWidth={2.5} />
+                      </button>
+                    </div>
+                  ) : (
+                    <div
+                      key={`${file.name}-${file.size}-${idx}`}
+                      className="relative group/thumb shrink-0 h-16 sm:h-[72px] min-w-[140px] max-w-[220px] px-3 rounded-2xl bg-white/[0.06] border border-white/10 flex items-center gap-2.5 shadow-md"
+                    >
+                      <div className="w-9 h-9 rounded-xl bg-indigo-500/15 flex items-center justify-center text-indigo-400 shrink-0">
+                        {file.type.startsWith('video/') ? (
+                          <Video size={17} />
+                        ) : file.name.match(/\.(csv|json|xlsx|tsv)$/i) ? (
+                          <BarChart3 size={17} />
+                        ) : (
+                          <FileText size={17} />
+                        )}
+                      </div>
+                      <div className="flex flex-col min-w-0 pr-4">
+                        <span className="text-xs text-white truncate font-medium">{file.name}</span>
+                        <span className="text-[10px] text-gray-400 uppercase">
+                          {(file.size / 1024).toFixed(0)} KB
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => removeFile(idx)}
+                        className="absolute top-1.5 right-1.5 w-5 h-5 rounded-full bg-black/75 hover:bg-black text-white border border-white/20 flex items-center justify-center shadow-md opacity-95 sm:opacity-0 sm:group-hover/thumb:opacity-100 focus:opacity-100 transition-opacity cursor-pointer"
+                        title={settings.language === 'en' ? 'Remove attachment' : 'Retirer la pièce jointe'}
+                        aria-label={settings.language === 'en' ? 'Remove attachment' : 'Retirer la pièce jointe'}
+                      >
+                        <X size={11} strokeWidth={2.5} />
+                      </button>
+                    </div>
+                  )
+                )}
+              </div>
+            )}
             {(() => {
-              const isMultilineLayout = isComposerMultiline || isComposerExpanded;
+              const hasAttachments = attachedFiles.length > 0;
+              const isTextMultiline = isComposerMultiline || isComposerExpanded;
+              const isCardLayout = isTextMultiline || hasAttachments;
               return (
                 <div
                   className={cn(
                     "flex flex-wrap items-center",
-                    isMultilineLayout ? "gap-y-2 gap-x-2" : "gap-1 sm:gap-2"
+                    isCardLayout ? "gap-y-2 gap-x-2" : "gap-1 sm:gap-2"
                   )}
                 >
-                  {/* Attach button (+): left of input on 1-line, bottom-left when multiline */}
-                  <div className={cn("flex items-center", isMultilineLayout ? "order-2" : "order-1")}>
+                  {/* Attach button (+): left of input on 1-line, bottom-left in card layout */}
+                  <div className={cn("flex items-center", isCardLayout ? "order-2" : "order-1")}>
                     <button
                       type="button"
                       onClick={handleFileClick}
@@ -2673,11 +2741,11 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                     </button>
                   </div>
 
-                  {/* Textarea wrapper: center on 1-line, full top row when multiline */}
+                  {/* Textarea wrapper: center on 1-line, full width row in card layout */}
                   <div
                     className={cn(
                       "relative flex items-start",
-                      isMultilineLayout ? "order-1 basis-full w-full" : "order-2 flex-1 min-w-0"
+                      isCardLayout ? "order-1 basis-full w-full" : "order-2 flex-1 min-w-0"
                     )}
                   >
                     <textarea
@@ -2686,18 +2754,21 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                       value={input}
                       onChange={(e) => setInput(e.target.value)}
                       onKeyDown={handleKeyDown}
+                      onPaste={handleComposerPaste}
                       placeholder={t.placeholder}
                       className={cn(
                         "w-full bg-transparent outline-none resize-none text-white placeholder:text-gray-400 text-[16px] sm:text-sm md:text-base scrollbar-thin scrollbar-thumb-white/10",
-                        isMultilineLayout
+                        isTextMultiline
                           ? cn(
                               "py-0.5 pr-9 leading-relaxed overflow-y-auto",
                               isComposerExpanded ? "min-h-[160px] max-h-[340px]" : "min-h-[52px] max-h-[190px]"
                             )
-                          : "py-1 sm:py-1.5 leading-snug sm:leading-relaxed min-h-[30px] sm:min-h-[38px] max-h-[160px] overflow-y-hidden"
+                          : hasAttachments
+                            ? "py-1 leading-relaxed min-h-[38px] max-h-[160px] overflow-y-hidden"
+                            : "py-1 sm:py-1.5 leading-snug sm:leading-relaxed min-h-[30px] sm:min-h-[38px] max-h-[160px] overflow-y-hidden"
                       )}
                     />
-                    {isMultilineLayout && (
+                    {isTextMultiline && (
                       <button
                         type="button"
                         onClick={() => setIsComposerExpanded((prev) => !prev)}
@@ -2722,7 +2793,7 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                   <div
                     className={cn(
                       "order-3 flex items-center",
-                      isMultilineLayout ? "ml-auto gap-1 sm:gap-1.5" : "gap-0.5 sm:gap-1.5"
+                      isCardLayout ? "ml-auto gap-1 sm:gap-1.5" : "gap-0.5 sm:gap-1.5"
                     )}
                   >
                     <button
