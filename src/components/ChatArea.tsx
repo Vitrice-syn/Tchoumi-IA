@@ -2409,9 +2409,6 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                 </>
               ) : (
                 <>
-                  <p className="text-xs font-medium tracking-wide text-indigo-300/90">
-                    {AI_NAME}
-                  </p>
                   <h1 className="text-2xl sm:text-4xl font-semibold text-white tracking-tight text-balance">
                     {settings.language === 'en'
                       ? "How can I help you today?"
