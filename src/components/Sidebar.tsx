@@ -396,6 +396,32 @@ export const Sidebar: React.FC<SidebarProps> = ({
         )}
       </div>
 
+      {/* Guest Personalized Responses Prompt (when signed out) */}
+      {!user && (
+        <div className="px-4 py-4 border-t border-white/[0.06] shrink-0 bg-[#131418]">
+          <h3 className="text-[15px] font-bold text-white leading-snug tracking-tight">
+            {t.guestPromptTitle}
+          </h3>
+          <p className="mt-1.5 text-[12.5px] text-gray-300/85 leading-relaxed">
+            {t.guestPromptDesc}
+          </p>
+          <button
+            type="button"
+            onClick={() => {
+              if (onLogin) {
+                onLogin();
+              } else {
+                onOpenSettings('account');
+              }
+              if (window.innerWidth < 768) onClose?.();
+            }}
+            className="mt-3.5 w-full py-2.5 px-4 rounded-full bg-[#2a2b30] hover:bg-[#36373e] text-white text-[13.5px] font-semibold transition-colors cursor-pointer text-center"
+          >
+            {t.guestPromptBtn}
+          </button>
+        </div>
+      )}
+
       {/* Bottom Account & Settings Bar */}
       <div className="px-3 py-2.5 border-t border-white/[0.06] flex items-center justify-between gap-1.5 shrink-0 bg-[#131418]">
         <button
@@ -428,7 +454,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           </div>
           <div className="flex items-center gap-1.5 min-w-0 flex-1">
             <span className="truncate text-[13.5px] font-medium text-gray-100">
-              {user ? (user.displayName || user.email?.split('@')[0]) : t.signIn}
+              {user ? (user.displayName || user.email?.split('@')[0]) : t.guestMode}
             </span>
             {plan && plan !== 'free' && (
               <span

@@ -23,6 +23,9 @@ export const translations = {
       freeBadge: "Free",
       proActive: "Plan Pro Actif",
       freeAction: "Plan Free (Gratuit) - Cliquez pour passer au Plan Pro",
+      guestPromptTitle: "Obtenez des réponses personnalisées",
+      guestPromptDesc: "Connectez-vous pour obtenir des réponses sur la base des chats enregistrés, créer des images et charger des fichiers.",
+      guestPromptBtn: "Se connecter",
     },
     chat: {
       header: "Tchoumi IA",
@@ -271,8 +274,8 @@ export const translations = {
       },
     },
     loginModal: {
-      welcome: "Bienvenue sur Tchoumi IA",
-      subtitle: "Connectez-vous pour débloquer l'accès complet et sauvegarder vos travaux.",
+      welcome: "Se connecter ou s’inscrire",
+      subtitle: "Vous recevrez des réponses plus intelligentes et pourrez charger des fichiers, des images, et bien plus encore.",
       benefit1: "Sauvegarde et synchronisation Cloud sécurisée",
       benefit2: "Analyse de données, graphiques & neuro-imagerie",
       benefit3: "Espace personnel confidentiel & sécurisé",
@@ -307,6 +310,9 @@ export const translations = {
       freeBadge: "Free",
       proActive: "Pro Plan Active",
       freeAction: "Free Plan - Click to upgrade",
+      guestPromptTitle: "Get personalized responses",
+      guestPromptDesc: "Sign in to get responses based on saved chats, create images, and upload files.",
+      guestPromptBtn: "Sign in",
     },
     chat: {
       header: "Tchoumi AI",
@@ -555,8 +561,8 @@ export const translations = {
       },
     },
     loginModal: {
-      welcome: "Welcome to Tchoumi AI",
-      subtitle: "Sign in to unlock full capabilities and sync your work.",
+      welcome: "Sign in or sign up",
+      subtitle: "You'll get smarter responses and can upload files, images, and more.",
       benefit1: "Secure cloud backup & instant sync",
       benefit2: "Data analysis, charts & neuroimaging",
       benefit3: "Private & confidential workspace",

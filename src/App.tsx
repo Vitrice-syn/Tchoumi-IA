@@ -1223,98 +1223,73 @@ export default function App() {
       {/* Login Prompt Modal */}
       <AnimatePresence>
         {showLoginPrompt && (
-          <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 sm:p-6 bg-black/80 backdrop-blur-md">
-            <motion.div 
-              initial={{ opacity: 0, scale: 0.95, y: 15 }}
+          <div
+            className="fixed inset-0 z-[100] flex items-center justify-center p-4 sm:p-6 bg-black/75 backdrop-blur-sm"
+            onClick={() => {
+              setLoginError(null);
+              setShowLoginPrompt(false);
+            }}
+          >
+            <motion.div
+              initial={{ opacity: 0, scale: 0.96, y: 12 }}
               animate={{ opacity: 1, scale: 1, y: 0 }}
-              exit={{ opacity: 0, scale: 0.95, y: 15 }}
-              transition={{ duration: 0.25, ease: "easeOut" }}
-              className="relative max-w-md w-full bg-[#0d0e17] p-6 sm:p-8 rounded-3xl border border-indigo-500/20 shadow-[0_25px_60px_-15px_rgba(0,0,0,0.9)] overflow-hidden"
+              exit={{ opacity: 0, scale: 0.96, y: 12 }}
+              transition={{ duration: 0.2, ease: "easeOut" }}
+              onClick={(e) => e.stopPropagation()}
+              className="relative max-w-[410px] w-full bg-[#242428] p-7 sm:p-8 rounded-[28px] border border-white/10 shadow-[0_25px_60px_-15px_rgba(0,0,0,0.85)] overflow-hidden"
             >
-              {/* Subtle ambient light gradient */}
-              <div className="absolute -top-24 -left-24 w-48 h-48 bg-indigo-600/20 rounded-full blur-3xl pointer-events-none" />
-              <div className="absolute -bottom-24 -right-24 w-48 h-48 bg-purple-600/15 rounded-full blur-3xl pointer-events-none" />
-
               {/* Close Button */}
               <button
+                type="button"
                 onClick={() => {
                   setLoginError(null);
                   setShowLoginPrompt(false);
                 }}
-                className="absolute top-4 right-4 p-2 rounded-xl bg-white/5 hover:bg-white/10 text-gray-400 hover:text-white transition-colors border border-white/5"
-                title="Fermer"
+                className="absolute top-4 right-4 p-2 rounded-full text-gray-400 hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
+                title={settings.language === 'en' ? 'Close' : 'Fermer'}
+                aria-label={settings.language === 'en' ? 'Close' : 'Fermer'}
               >
                 <X size={18} />
               </button>
 
               {/* Header */}
-              <div className="flex flex-col items-center text-center space-y-4 pt-2">
-                <div className="relative">
-                  <div className="w-16 h-16 rounded-2xl bg-gradient-to-tr from-indigo-600 to-indigo-500 p-0.5 shadow-xl shadow-indigo-500/25 flex items-center justify-center">
-                    <div className="w-full h-full bg-[#0a0b12] rounded-[14px] flex items-center justify-center overflow-hidden">
-                      <img 
-                        src={AI_AVATAR_URL} 
-                        alt="Logo" 
-                        className="w-full h-full object-cover" 
-                        referrerPolicy="no-referrer"
-                        onError={(e) => {
-                          const target = e.target as HTMLImageElement;
-                          target.style.display = 'none';
-                          if (target.parentElement) {
-                            target.parentElement.innerHTML = `<div class="w-full h-full flex items-center justify-center bg-indigo-600/20 text-indigo-400"><svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m12 3-1.912 5.813a2 2 0 0 1-1.275 1.275L3 12l5.813 1.912a2 2 0 0 1 1.275 1.275L12 21l1.912-5.813a2 2 0 0 1 1.275-1.275L21 12l-5.813-1.912a2 2 0 0 1-1.275-1.275L12 3Z"/></svg></div>`;
-                          }
-                        }}
-                      />
-                    </div>
-                  </div>
-                  <div className="absolute -bottom-1 -right-1 w-6 h-6 rounded-full bg-indigo-600 border-2 border-[#0d0e17] flex items-center justify-center text-white">
-                    <Sparkles size={11} />
-                  </div>
+              <div className="flex flex-col items-center text-center pt-1">
+                <div className="w-12 h-12 rounded-2xl overflow-hidden bg-[#0a0b12] border border-white/15 shadow-lg mb-4">
+                  <img
+                    src={AI_AVATAR_URL}
+                    alt="Tchoumi IA"
+                    className="w-full h-full object-cover"
+                    referrerPolicy="no-referrer"
+                    onError={(e) => {
+                      const img = e.currentTarget;
+                      if (!img.dataset.fallbackTried) {
+                        img.dataset.fallbackTried = '1';
+                        img.src = '/tchoumiia.jpg';
+                      }
+                    }}
+                  />
                 </div>
 
-                <div className="space-y-1.5">
-                  <h2 className="text-xl sm:text-2xl font-bold tracking-tight text-white">
-                    {translations[settings.language].loginModal.welcome}
-                  </h2>
-                  <p className="text-xs sm:text-sm text-gray-400 max-w-xs mx-auto leading-relaxed">
-                    {translations[settings.language].loginModal.subtitle}
-                  </p>
-                </div>
-              </div>
-
-              {/* Value propositions */}
-              <div className="my-5 p-3.5 rounded-2xl bg-white/[0.03] border border-white/5 space-y-2.5 text-left">
-                <div className="flex items-center gap-2.5 text-xs text-gray-300">
-                  <div className="w-5 h-5 rounded-lg bg-indigo-500/10 border border-indigo-500/20 flex items-center justify-center text-indigo-400 shrink-0">
-                    <Cloud size={12} />
-                  </div>
-                  <span className="font-normal text-gray-200">{translations[settings.language].loginModal.benefit1}</span>
-                </div>
-                <div className="flex items-center gap-2.5 text-xs text-gray-300">
-                  <div className="w-5 h-5 rounded-lg bg-indigo-500/10 border border-indigo-500/20 flex items-center justify-center text-indigo-400 shrink-0">
-                    <Zap size={12} />
-                  </div>
-                  <span className="font-normal text-gray-200">{translations[settings.language].loginModal.benefit2}</span>
-                </div>
-                <div className="flex items-center gap-2.5 text-xs text-gray-300">
-                  <div className="w-5 h-5 rounded-lg bg-indigo-500/10 border border-indigo-500/20 flex items-center justify-center text-indigo-400 shrink-0">
-                    <ShieldCheck size={12} />
-                  </div>
-                  <span className="font-normal text-gray-200">{translations[settings.language].loginModal.benefit3}</span>
-                </div>
+                <h2 className="text-[22px] sm:text-2xl font-semibold tracking-tight text-white">
+                  {translations[settings.language].loginModal.welcome}
+                </h2>
+                <p className="mt-2.5 text-[13.5px] sm:text-sm text-gray-300/90 max-w-xs mx-auto leading-relaxed">
+                  {translations[settings.language].loginModal.subtitle}
+                </p>
               </div>
 
               {/* Inline Login Error */}
               {loginError && (
-                <div className="mb-4 p-3 rounded-xl bg-red-500/10 border border-red-500/30 text-xs text-red-200 flex items-start gap-2 text-left">
+                <div className="mt-5 p-3 rounded-2xl bg-red-500/10 border border-red-500/30 text-xs text-red-200 flex items-start gap-2 text-left">
                   <AlertCircle size={15} className="text-red-400 shrink-0 mt-0.5" />
                   <span className="leading-relaxed break-words">{loginError}</span>
                 </div>
               )}
 
-              {/* Action Buttons */}
-              <div className="flex flex-col gap-2.5">
+              {/* Action Buttons (Google only) */}
+              <div className="mt-6 flex flex-col gap-3">
                 <button
+                  type="button"
                   disabled={isLoggingIn}
                   onClick={async () => {
                     setLoginError(null);
@@ -1333,12 +1308,12 @@ export default function App() {
                       setIsLoggingIn(false);
                     }
                   }}
-                  className="w-full py-3.5 px-4 bg-white hover:bg-gray-100 disabled:opacity-60 text-gray-900 rounded-xl font-semibold text-sm flex items-center justify-center gap-3 transition-all active:scale-[0.98] shadow-lg shadow-white/10 cursor-pointer"
+                  className="w-full py-3.5 px-5 rounded-full border border-white/20 bg-white/[0.03] hover:bg-white/[0.09] disabled:opacity-60 text-white font-medium text-[15px] flex items-center justify-center gap-3 transition-all active:scale-[0.98] cursor-pointer"
                 >
                   {isLoggingIn ? (
-                    <Loader2 size={16} className="animate-spin text-gray-700 shrink-0" />
+                    <Loader2 size={17} className="animate-spin text-white shrink-0" />
                   ) : (
-                    <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24">
+                    <svg className="w-[18px] h-[18px] shrink-0" viewBox="0 0 24 24">
                       <path
                         fill="#4285F4"
                         d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"
@@ -1361,24 +1336,15 @@ export default function App() {
                 </button>
 
                 <button
+                  type="button"
                   onClick={() => {
                     setLoginError(null);
                     setShowLoginPrompt(false);
                   }}
-                  className="w-full py-2.5 rounded-xl text-gray-400 hover:text-white hover:bg-white/5 transition-colors text-xs font-medium cursor-pointer"
+                  className="w-full py-2.5 rounded-full text-gray-400 hover:text-white hover:bg-white/5 transition-colors text-xs font-medium cursor-pointer"
                 >
                   {translations[settings.language].loginModal.guestMode}
                 </button>
-              </div>
-
-              {/* Footer Trust Note */}
-              <div className="mt-4 pt-3 border-t border-white/5 flex items-center justify-center gap-1.5 text-[11px] text-gray-500">
-                <Lock size={11} className="text-gray-400" />
-                <span>
-                  {settings.language === 'en'
-                    ? "Google OAuth Authentication • No password required"
-                    : "Authentification Google OAuth • Aucun mot de passe requis"}
-                </span>
               </div>
             </motion.div>
           </div>
