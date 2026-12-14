@@ -915,24 +915,26 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
               )}
             </button>
           )}
-          <button 
-            onClick={() => {
-              if (activeView === 'settings' && settingsCategory === 'account') {
-                onViewChange('chat');
-              } else {
-                onSettingsCategoryChange?.('account');
-                setShowMobileDetail(true);
-                onViewChange('settings');
-              }
-            }}
-            className={cn(
-              "p-2 rounded-full transition-colors cursor-pointer flex items-center justify-center",
-              activeView === 'settings' && settingsCategory === 'account' ? "bg-indigo-600 text-white" : "hover:bg-white/[0.07] text-gray-400 hover:text-white"
-            )}
-            title={settings.language === 'en' ? "Account & Plan" : "Compte & Formule"}
-          >
-            <Sparkles size={18} />
-          </button>
+          {isLoggedIn && (
+            <button 
+              onClick={() => {
+                if (activeView === 'settings' && settingsCategory === 'account') {
+                  onViewChange('chat');
+                } else {
+                  onSettingsCategoryChange?.('account');
+                  setShowMobileDetail(true);
+                  onViewChange('settings');
+                }
+              }}
+              className={cn(
+                "p-2 rounded-full transition-colors cursor-pointer flex items-center justify-center",
+                activeView === 'settings' && settingsCategory === 'account' ? "bg-indigo-600 text-white" : "hover:bg-white/[0.07] text-gray-400 hover:text-white"
+              )}
+              title={settings.language === 'en' ? "Account & Plan" : "Compte & Formule"}
+            >
+              <Sparkles size={18} />
+            </button>
+          )}
         </div>
       </div>
 

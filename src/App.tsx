@@ -1392,6 +1392,10 @@ export default function App() {
           }}
           onDeleteChat={handleDeleteChat}
           onOpenSettings={(cat) => {
+            if (!user) {
+              setShowLoginPrompt(true);
+              return;
+            }
             if (cat) setSettingsCategory(cat);
             setActiveView('settings');
           }}
@@ -1427,8 +1431,14 @@ export default function App() {
           isSidebarOpen={isSidebarOpen}
           isLoading={isLoading}
           error={error}
-          activeView={activeView}
-          onViewChange={setActiveView}
+          activeView={user ? activeView : 'chat'}
+          onViewChange={(view) => {
+            if (view === 'settings' && !user) {
+              setShowLoginPrompt(true);
+              return;
+            }
+            setActiveView(view);
+          }}
           onClearHistory={handleClearHistory}
           onStopGeneration={handleStopGeneration}
           onContinueGeneration={handleContinueGeneration}

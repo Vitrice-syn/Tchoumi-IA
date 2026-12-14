@@ -13,7 +13,6 @@ import {
   Settings,
   LogOut,
   X,
-  User as UserIcon,
 } from 'lucide-react';
 import { Chat, User, UserPlan, Language } from '../types';
 import { AI_NAME } from '../constants';
@@ -422,59 +421,51 @@ export const Sidebar: React.FC<SidebarProps> = ({
         </div>
       )}
 
-      {/* Bottom Account & Settings Bar */}
-      <div className="px-3 py-2.5 border-t border-white/[0.06] flex items-center justify-between gap-1.5 shrink-0 bg-[#131418]">
-        <button
-          type="button"
-          onClick={() => {
-            if (user) {
+      {/* Bottom Account & Settings Bar (only visible when signed in) */}
+      {user && (
+        <div className="px-3 py-2.5 border-t border-white/[0.06] flex items-center justify-between gap-1.5 shrink-0 bg-[#131418]">
+          <button
+            type="button"
+            onClick={() => {
               onOpenSettings('account');
-            } else if (onLogin) {
-              onLogin();
-            } else {
-              onOpenSettings('account');
-            }
-            if (window.innerWidth < 768) onClose?.();
-          }}
-          className="flex items-center gap-2.5 min-w-0 flex-1 p-1.5 rounded-full hover:bg-white/[0.06] transition-colors text-left cursor-pointer"
-        >
-          <div className="w-8 h-8 rounded-full overflow-hidden bg-indigo-600 flex items-center justify-center text-white text-sm font-semibold shrink-0">
-            {user?.photoURL ? (
-              <img
-                src={user.photoURL}
-                alt="User"
-                className="w-full h-full object-cover"
-                referrerPolicy="no-referrer"
-              />
-            ) : user ? (
-              <span>{userInitial}</span>
-            ) : (
-              <UserIcon size={15} />
-            )}
-          </div>
-          <div className="flex items-center gap-1.5 min-w-0 flex-1">
-            <span className="truncate text-[13.5px] font-medium text-gray-100">
-              {user ? (user.displayName || user.email?.split('@')[0]) : t.guestMode}
-            </span>
-            {plan && plan !== 'free' && (
-              <span
-                className={cn(
-                  "text-[10px] font-semibold shrink-0",
-                  plan === 'ultra'
-                    ? "text-violet-300"
-                    : plan === 'pro'
-                      ? "text-amber-400"
-                      : "text-sky-400"
-                )}
-              >
-                {plan === 'ultra' ? t.ultraBadge : plan === 'pro' ? t.proBadge : t.plusBadge}
+              if (window.innerWidth < 768) onClose?.();
+            }}
+            className="flex items-center gap-2.5 min-w-0 flex-1 p-1.5 rounded-full hover:bg-white/[0.06] transition-colors text-left cursor-pointer"
+          >
+            <div className="w-8 h-8 rounded-full overflow-hidden bg-indigo-600 flex items-center justify-center text-white text-sm font-semibold shrink-0">
+              {user.photoURL ? (
+                <img
+                  src={user.photoURL}
+                  alt="User"
+                  className="w-full h-full object-cover"
+                  referrerPolicy="no-referrer"
+                />
+              ) : (
+                <span>{userInitial}</span>
+              )}
+            </div>
+            <div className="flex items-center gap-1.5 min-w-0 flex-1">
+              <span className="truncate text-[13.5px] font-medium text-gray-100">
+                {user.displayName || user.email?.split('@')[0]}
               </span>
-            )}
-          </div>
-        </button>
+              {plan && plan !== 'free' && (
+                <span
+                  className={cn(
+                    "text-[10px] font-semibold shrink-0",
+                    plan === 'ultra'
+                      ? "text-violet-300"
+                      : plan === 'pro'
+                        ? "text-amber-400"
+                        : "text-sky-400"
+                  )}
+                >
+                  {plan === 'ultra' ? t.ultraBadge : plan === 'pro' ? t.proBadge : t.plusBadge}
+                </span>
+              )}
+            </div>
+          </button>
 
-        <div className="flex items-center gap-0.5 shrink-0">
-          {user && (
+          <div className="flex items-center gap-0.5 shrink-0">
             <button
               type="button"
               onClick={() => setShowLogoutConfirm(true)}
@@ -484,21 +475,21 @@ export const Sidebar: React.FC<SidebarProps> = ({
             >
               <LogOut size={16} />
             </button>
-          )}
-          <button
-            type="button"
-            onClick={() => {
-              onOpenSettings();
-              if (window.innerWidth < 768) onClose?.();
-            }}
-            className="p-2 rounded-full text-gray-400 hover:text-white hover:bg-white/[0.07] transition-colors cursor-pointer"
-            title={t.settings}
-            aria-label={t.settings}
-          >
-            <Settings size={17} />
-          </button>
+            <button
+              type="button"
+              onClick={() => {
+                onOpenSettings();
+                if (window.innerWidth < 768) onClose?.();
+              }}
+              className="p-2 rounded-full text-gray-400 hover:text-white hover:bg-white/[0.07] transition-colors cursor-pointer"
+              title={t.settings}
+              aria-label={t.settings}
+            >
+              <Settings size={17} />
+            </button>
+          </div>
         </div>
-      </div>
+      )}
     </div>
   );
 };

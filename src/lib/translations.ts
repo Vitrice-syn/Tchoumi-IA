@@ -23,8 +23,8 @@ export const translations = {
       freeBadge: "Free",
       proActive: "Plan Pro Actif",
       freeAction: "Plan Free (Gratuit) - Cliquez pour passer au Plan Pro",
-      guestPromptTitle: "Obtenez des réponses personnalisées",
-      guestPromptDesc: "Connectez-vous pour obtenir des réponses sur la base des chats enregistrés, créer des images et charger des fichiers.",
+      guestPromptTitle: "Profitez de réponses sur mesure",
+      guestPromptDesc: "Connectez-vous pour retrouver vos discussions enregistrées, générer des images et envoyer vos fichiers.",
       guestPromptBtn: "Se connecter",
     },
     chat: {
@@ -310,8 +310,8 @@ export const translations = {
       freeBadge: "Free",
       proActive: "Pro Plan Active",
       freeAction: "Free Plan - Click to upgrade",
-      guestPromptTitle: "Get personalized responses",
-      guestPromptDesc: "Sign in to get responses based on saved chats, create images, and upload files.",
+      guestPromptTitle: "Enjoy tailored responses",
+      guestPromptDesc: "Sign in to keep your saved conversations, generate images, and upload your files.",
       guestPromptBtn: "Sign in",
     },
     chat: {
