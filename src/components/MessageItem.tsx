@@ -121,6 +121,7 @@ export const MessageItem: React.FC<MessageItemProps> = ({
   const [showThoughts, setShowThoughts] = React.useState(false);
   const [mediaLoaded, setMediaLoaded] = React.useState(false);
   const [mediaError, setMediaError] = React.useState(false);
+  const [editingGeneratedImage, setEditingGeneratedImage] = React.useState(false);
   const imageRef = React.useRef<HTMLImageElement>(null);
   const videoRef = React.useRef<HTMLVideoElement>(null);
   const longPressTimerRef = React.useRef<NodeJS.Timeout | null>(null);
@@ -644,76 +645,114 @@ export const MessageItem: React.FC<MessageItemProps> = ({
             );
           })()
         ) : isImageContent ? (
-          /* Generated Image Display with Halftone Loader while fetching */
-          <div className="not-prose my-2">
-            <div className="relative w-full group/img rounded-2xl overflow-hidden border border-white/10 shadow-2xl max-w-xl bg-[#03050a]">
-              {!mediaLoaded && !mediaError && (
-                <MediaGenerationLoader type="image" className="border-0 rounded-none shadow-none" />
-              )}
-              {mediaError ? (
-                <div className="p-6 flex flex-col items-center justify-center text-center gap-3 aspect-[4/3] bg-[#070912]">
-                  <AlertCircle size={24} className="text-red-400" />
-                  <p className="text-xs text-gray-300">
-                    {language === 'en'
-                      ? 'Could not load the generated image. Please try again.'
-                      : "Impossible de charger l'image générée. Veuillez réessayer."}
-                  </p>
-                  {onRetry && (
-                    <button
-                      type="button"
-                      onClick={() => onRetry(message.id)}
-                      className="px-3.5 py-1.5 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl text-xs font-semibold cursor-pointer flex items-center gap-1.5"
-                    >
-                      <RefreshCw size={13} />
-                      <span>{thinkingLabels.regenerate}</span>
-                    </button>
-                  )}
-                </div>
-              ) : (
-                <img
-                  ref={imageRef}
-                  src={trimmedContent}
-                  alt="Image générée par Tchoumi IA"
-                  onLoad={() => setMediaLoaded(true)}
-                  onError={() => setMediaError(true)}
-                  className={cn(
-                    "w-full h-auto object-cover max-h-[500px] transition-opacity duration-500",
-                    mediaLoaded ? "opacity-100" : "opacity-0 absolute inset-0 pointer-events-none"
-                  )}
-                  referrerPolicy="no-referrer"
-                />
-              )}
-              {mediaLoaded && !mediaError && (
-                <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/20 to-transparent opacity-0 group-hover/img:opacity-100 transition-opacity flex items-end justify-between p-4">
-                  <div className="flex items-center gap-2">
-                    <span className="text-xs font-semibold text-white flex items-center gap-1.5">
-                      <Sparkles size={14} className="text-indigo-400" />
-                      Générée par Tchoumi IA
-                    </span>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <button
-                      onClick={() => setPreviewImage(trimmedContent)}
-                      className="p-2 bg-white/20 hover:bg-white/30 text-white rounded-xl backdrop-blur-md transition-all shadow-lg cursor-pointer"
-                      title="Agrandir"
-                    >
-                      <Maximize2 size={14} />
-                    </button>
-                    <a
-                      href={trimmedContent}
-                      download={`tchoumi_gen_${Date.now()}.png`}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="flex items-center gap-1.5 px-3 py-2 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl text-xs font-semibold backdrop-blur-md transition-all shadow-lg cursor-pointer"
-                      title="Télécharger l'image"
-                    >
-                      <Download size={14} />
-                      <span>Enregistrer</span>
-                    </a>
-                  </div>
-                </div>
+          /* Generated Image Display with Tchoumi Studio header & Screenshot-2 style clean controls */
+          <div className="not-prose my-3 w-full max-w-xl space-y-2.5">
+            <div className="flex items-center justify-between gap-2 px-0.5">
+              <div className="flex items-center gap-2">
+                <Sparkles size={15} className="text-indigo-400 shrink-0" />
+                <span className="text-sm font-bold text-white tracking-tight">
+                  Tchoumi Studio · Image IA
+                </span>
+              </div>
+              {mediaLoaded && !mediaError && editingGeneratedImage && (
+                <button
+                  type="button"
+                  onClick={() => setEditingGeneratedImage(false)}
+                  className="text-xs font-medium text-gray-300 hover:text-white px-2.5 py-1 rounded-lg bg-white/10 transition-colors cursor-pointer"
+                >
+                  Fermer l’éditeur
+                </button>
               )}
             </div>
+
+            {editingGeneratedImage ? (
+              <ImageEditStudio
+                payload={{
+                  summary: "Édition directe sur l'image générée",
+                  patches: [],
+                }}
+                sourceImageUrl={trimmedContent}
+              />
+            ) : (
+              <div className="relative w-full group/img rounded-2xl overflow-hidden shadow-2xl">
+                {!mediaLoaded && !mediaError && (
+                  <MediaGenerationLoader type="image" className="border-0 rounded-none shadow-none" />
+                )}
+                {mediaError ? (
+                  <div className="p-6 flex flex-col items-center justify-center text-center gap-3 aspect-[4/3] bg-[#070912] rounded-2xl border border-white/10">
+                    <AlertCircle size={24} className="text-red-400" />
+                    <p className="text-xs text-gray-300">
+                      {language === 'en'
+                        ? 'Could not load the generated image. Please try again.'
+                        : "Impossible de charger l'image générée. Veuillez réessayer."}
+                    </p>
+                    {onRetry && (
+                      <button
+                        type="button"
+                        onClick={() => onRetry(message.id)}
+                        className="px-3.5 py-1.5 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl text-xs font-semibold cursor-pointer flex items-center gap-1.5"
+                      >
+                        <RefreshCw size={13} />
+                        <span>{thinkingLabels.regenerate}</span>
+                      </button>
+                    )}
+                  </div>
+                ) : (
+                  <img
+                    ref={imageRef}
+                    src={trimmedContent}
+                    alt="Image générée par Tchoumi IA"
+                    onLoad={() => setMediaLoaded(true)}
+                    onError={() => setMediaError(true)}
+                    className={cn(
+                      "w-full h-auto object-cover max-h-[560px] rounded-2xl transition-opacity duration-500 cursor-pointer",
+                      mediaLoaded ? "opacity-100" : "opacity-0 absolute inset-0 pointer-events-none"
+                    )}
+                    onClick={() => setPreviewImage(trimmedContent)}
+                    referrerPolicy="no-referrer"
+                  />
+                )}
+                {mediaLoaded && !mediaError && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setEditingGeneratedImage(true);
+                      }}
+                      className="absolute bottom-3 left-3 px-3.5 py-1.5 rounded-full bg-black/65 hover:bg-black/85 text-white text-xs font-semibold backdrop-blur-md border border-white/15 shadow-lg transition-all cursor-pointer"
+                    >
+                      Modifier
+                    </button>
+
+                    <div className="absolute bottom-3 right-3 flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setPreviewImage(trimmedContent);
+                        }}
+                        className="p-2 bg-black/65 hover:bg-black/85 text-white rounded-full backdrop-blur-md border border-white/15 transition-all shadow-lg cursor-pointer"
+                        title="Agrandir"
+                      >
+                        <Maximize2 size={14} />
+                      </button>
+                      <a
+                        href={trimmedContent}
+                        download={`tchoumi_gen_${Date.now()}.png`}
+                        target="_blank"
+                        rel="noreferrer"
+                        onClick={(e) => e.stopPropagation()}
+                        className="p-2 bg-black/65 hover:bg-indigo-600 text-white rounded-full backdrop-blur-md border border-white/15 transition-all shadow-lg cursor-pointer"
+                        title="Télécharger l'image"
+                      >
+                        <Download size={14} />
+                      </a>
+                    </div>
+                  </>
+                )}
+              </div>
+            )}
           </div>
         ) : !isAssistant ? (
           /* User text display inside sleek right-aligned bubble */
@@ -918,7 +957,7 @@ export const MessageItem: React.FC<MessageItemProps> = ({
                           }
                         } catch {
                           if (isStreaming) {
-                            return renderStreamingCard('Création du design professionnel (Studio Canva)...');
+                            return <MediaGenerationLoader type="image" className="my-4" />;
                           }
                         }
                       }
@@ -931,7 +970,7 @@ export const MessageItem: React.FC<MessageItemProps> = ({
                           }
                         } catch {
                           if (isStreaming) {
-                            return renderStreamingCard('Préparation des retouches sur votre image...');
+                            return <MediaGenerationLoader type="image" className="my-4" />;
                           }
                         }
                       }
