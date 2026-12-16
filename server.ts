@@ -55,6 +55,14 @@ const ALLOWED_MODELS = new Set([
   ...TCHOUMI_MODELS.map((m) => m.id),
 ]);
 
+function getServerNvidiaApiKey(): string {
+  const raw =
+    process.env.NVIDIA_API_KEY ||
+    process.env.NVIDIA_NIM_API_KEY ||
+    "";
+  return raw.trim().replace(/^["']|["']$/g, "");
+}
+
 function getServerGeminiApiKey(): string {
   const raw =
     process.env.GEMINI_API_KEY ||
@@ -105,7 +113,11 @@ app.get("/api/health", (_req, res) => {
   res.json({
     status: "ok",
     timestamp: Date.now(),
-    hasServerKey: Boolean(getServerGeminiApiKey() || getServerGroqApiKey()),
+    hasServerKey: Boolean(
+      getServerNvidiaApiKey() || getServerGeminiApiKey() || getServerGroqApiKey()
+    ),
+    hasNvidiaPrimary: Boolean(getServerNvidiaApiKey()),
+    hasGeminiFallback: Boolean(getServerGeminiApiKey()),
     hasGroqFallback: Boolean(getServerGroqApiKey()),
     hasVideoKey: Boolean(getServerHfToken() || process.env.POLLINATIONS_API_KEY),
   });
@@ -114,7 +126,11 @@ app.get("/api/health", (_req, res) => {
 // API Config Check (Allows client to know if server key is available)
 app.get("/api/config", (_req, res) => {
   res.json({
-    hasServerApiKey: Boolean(getServerGeminiApiKey() || getServerGroqApiKey()),
+    hasServerApiKey: Boolean(
+      getServerNvidiaApiKey() || getServerGeminiApiKey() || getServerGroqApiKey()
+    ),
+    hasNvidiaPrimary: Boolean(getServerNvidiaApiKey()),
+    hasGeminiFallback: Boolean(getServerGeminiApiKey()),
     hasGroqFallback: Boolean(getServerGroqApiKey()),
     hasVideoKey: Boolean(getServerHfToken() || process.env.POLLINATIONS_API_KEY),
     defaultModel: "gemini-4-hydrogen",
@@ -1274,7 +1290,12 @@ function extractInnerErrorDetail(errMsg: string): string {
       break;
     }
   }
-  return msg.replace(/key=[^&\s"']+/gi, "key=REDACTED").replace(/AIza[0-9A-Za-z_-]{20,}/g, "AIza...REDACTED").trim();
+  return msg
+    .replace(/key=[^&\s"']+/gi, "key=REDACTED")
+    .replace(/AIza[0-9A-Za-z_-]{20,}/g, "AIza...REDACTED")
+    .replace(/nvapi-[0-9A-Za-z_-]{16,}/g, "nvapi-...REDACTED")
+    .replace(/gsk_[0-9A-Za-z_-]{16,}/g, "gsk_...REDACTED")
+    .trim();
 }
 
 // Helper for cleaning error messages
@@ -1363,11 +1384,11 @@ function buildCompactGroqSystemPrompt(params: {
   return prompt;
 }
 
-function buildGroqMessages(
+function buildOpenAICompatibleMessages(
   recentMessages: any[],
   systemInstruction: string,
   includeImages: boolean,
-  options?: { maxHistoryChars?: number; maxFileChars?: number }
+  options?: { maxHistoryChars?: number; maxFileChars?: number; maxImages?: number }
 ): Array<{ role: "system" | "user" | "assistant"; content: string | Array<Record<string, unknown>> }> {
   const maxHistoryChars = options?.maxHistoryChars ?? 12000;
   const maxFileChars = options?.maxFileChars ?? 4000;
@@ -1377,8 +1398,7 @@ function buildGroqMessages(
     images: Array<{ type: "image_url"; image_url: { url: string } }>;
   }> = [];
 
-  // Only keep images from the last 2 user messages (max 3 images total) to fit Groq payload/TPM budgets
-  let remainingImages = includeImages ? 3 : 0;
+  let remainingImages = includeImages ? (options?.maxImages ?? 3) : 0;
 
   for (let idx = recentMessages.length - 1; idx >= 0; idx--) {
     const m = recentMessages[idx];
@@ -1476,6 +1496,361 @@ function buildGroqMessages(
   return result;
 }
 
+async function streamOpenAICompatibleRequest(params: {
+  providerLabel: string;
+  endpointUrl: string;
+  apiKey: string;
+  modelId: string;
+  requestBody: Record<string, unknown>;
+  enableThoughts: boolean;
+  firstTokenTimeoutMs: number;
+  res: express.Response;
+  isClientClosedFn: () => boolean;
+  onAnswerTextEmitted?: () => void;
+}): Promise<{
+  ok: boolean;
+  emittedAnswerText: boolean;
+  retryCompact?: boolean;
+  abortAll?: boolean;
+  errMsg?: string;
+  status?: number;
+}> {
+  const {
+    providerLabel,
+    endpointUrl,
+    apiKey,
+    modelId,
+    requestBody,
+    enableThoughts,
+    firstTokenTimeoutMs,
+    res,
+    isClientClosedFn,
+    onAnswerTextEmitted,
+  } = params;
+
+  if (isClientClosedFn()) {
+    return { ok: false, emittedAnswerText: false, abortAll: true };
+  }
+
+  const controller = new AbortController();
+  let firstTokenTimer: ReturnType<typeof setTimeout> | null = setTimeout(() => {
+    controller.abort();
+  }, firstTokenTimeoutMs);
+  const clearFirstTokenTimer = () => {
+    if (firstTokenTimer) {
+      clearTimeout(firstTokenTimer);
+      firstTokenTimer = null;
+    }
+  };
+  const abortOnClose = () => controller.abort();
+  res.once("close", abortOnClose);
+
+  let emittedAnswerText = false;
+
+  try {
+    const upstream = await fetch(endpointUrl, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+        "Content-Type": "application/json",
+        Accept: "text/event-stream",
+      },
+      body: JSON.stringify(requestBody),
+      signal: controller.signal,
+    });
+
+    if (!upstream.ok || !upstream.body) {
+      clearFirstTokenTimer();
+      const errJson = (await upstream.json().catch(() => ({}))) as Record<string, any>;
+      const errMsg =
+        errJson?.error?.message ||
+        errJson?.detail ||
+        errJson?.message ||
+        `${providerLabel} HTTP ${upstream.status}`;
+      console.warn(`[${providerLabel}] Model '${modelId}' failed (${upstream.status}):`, errMsg);
+      res.off("close", abortOnClose);
+
+      if (upstream.status === 401 || upstream.status === 403) {
+        return {
+          ok: false,
+          emittedAnswerText: false,
+          abortAll: true,
+          errMsg,
+          status: upstream.status,
+        };
+      }
+
+      const isTokenOrSizeLimit =
+        upstream.status === 413 ||
+        upstream.status === 429 ||
+        /too large|tokens per minute|tpm|context_length|maximum context|reduce/i.test(errMsg);
+      const isParamError = upstream.status === 400;
+
+      return {
+        ok: false,
+        emittedAnswerText: false,
+        retryCompact: isTokenOrSizeLimit || isParamError,
+        errMsg,
+        status: upstream.status,
+      };
+    }
+
+    const reader = upstream.body.getReader();
+    const decoder = new TextDecoder("utf-8");
+    let sseBuffer = "";
+    let insideThinkTag = false;
+    let thinkBuffer = "";
+
+    const markAnswerTextEmitted = () => {
+      clearFirstTokenTimer();
+      if (!emittedAnswerText) {
+        emittedAnswerText = true;
+        onAnswerTextEmitted?.();
+      }
+    };
+
+    const emitContentWithThinkParsing = (chunkText: string) => {
+      if (!chunkText) return;
+      thinkBuffer += chunkText;
+
+      while (thinkBuffer.length > 0) {
+        if (!insideThinkTag) {
+          const openIdx = thinkBuffer.indexOf("<think>");
+          if (openIdx === -1) {
+            const lastLt = thinkBuffer.lastIndexOf("<");
+            if (lastLt !== -1 && "<think>".startsWith(thinkBuffer.slice(lastLt))) {
+              const safeOut = thinkBuffer.slice(0, lastLt);
+              if (safeOut) {
+                markAnswerTextEmitted();
+                res.write(`data: ${JSON.stringify({ text: safeOut })}\n\n`);
+              }
+              thinkBuffer = thinkBuffer.slice(lastLt);
+            } else {
+              markAnswerTextEmitted();
+              res.write(`data: ${JSON.stringify({ text: thinkBuffer })}\n\n`);
+              thinkBuffer = "";
+            }
+            break;
+          }
+          const before = thinkBuffer.slice(0, openIdx);
+          if (before) {
+            markAnswerTextEmitted();
+            res.write(`data: ${JSON.stringify({ text: before })}\n\n`);
+          }
+          thinkBuffer = thinkBuffer.slice(openIdx + 7);
+          insideThinkTag = true;
+        } else {
+          const closeIdx = thinkBuffer.indexOf("</think>");
+          if (closeIdx === -1) {
+            const lastLt = thinkBuffer.lastIndexOf("<");
+            if (lastLt !== -1 && "</think>".startsWith(thinkBuffer.slice(lastLt))) {
+              const safeThought = thinkBuffer.slice(0, lastLt);
+              if (safeThought) {
+                clearFirstTokenTimer();
+                if (enableThoughts) {
+                  res.write(`data: ${JSON.stringify({ thought: safeThought })}\n\n`);
+                }
+              }
+              thinkBuffer = thinkBuffer.slice(lastLt);
+            } else {
+              if (thinkBuffer) {
+                clearFirstTokenTimer();
+                if (enableThoughts) {
+                  res.write(`data: ${JSON.stringify({ thought: thinkBuffer })}\n\n`);
+                }
+              }
+              thinkBuffer = "";
+            }
+            break;
+          }
+          const thoughtPart = thinkBuffer.slice(0, closeIdx);
+          if (thoughtPart) {
+            clearFirstTokenTimer();
+            if (enableThoughts) {
+              res.write(`data: ${JSON.stringify({ thought: thoughtPart })}\n\n`);
+            }
+          }
+          thinkBuffer = thinkBuffer.slice(closeIdx + 8);
+          insideThinkTag = false;
+        }
+      }
+    };
+
+    while (true) {
+      if (isClientClosedFn()) break;
+      const { value, done } = await reader.read();
+      if (done) break;
+
+      sseBuffer += decoder.decode(value, { stream: true });
+      const lines = sseBuffer.split("\n");
+      sseBuffer = lines.pop() ?? "";
+
+      for (const rawLine of lines) {
+        const line = rawLine.trim();
+        if (!line || !line.startsWith("data:")) continue;
+        const dataPayload = line.slice(5).trim();
+        if (!dataPayload || dataPayload === "[DONE]") continue;
+
+        try {
+          const parsed = JSON.parse(dataPayload);
+          const delta = parsed?.choices?.[0]?.delta;
+          if (!delta) continue;
+
+          const reasoningPart =
+            typeof delta.reasoning === "string"
+              ? delta.reasoning
+              : typeof delta.reasoning_content === "string"
+                ? delta.reasoning_content
+                : "";
+          if (reasoningPart) {
+            clearFirstTokenTimer();
+            if (enableThoughts) {
+              res.write(`data: ${JSON.stringify({ thought: reasoningPart })}\n\n`);
+            }
+          }
+
+          if (typeof delta.content === "string" && delta.content.length > 0) {
+            emitContentWithThinkParsing(delta.content);
+          }
+        } catch {
+          // ignore partial/malformed JSON chunk
+        }
+      }
+    }
+
+    clearFirstTokenTimer();
+
+    if (thinkBuffer && !insideThinkTag) {
+      markAnswerTextEmitted();
+      res.write(`data: ${JSON.stringify({ text: thinkBuffer })}\n\n`);
+      thinkBuffer = "";
+    }
+
+    res.off("close", abortOnClose);
+
+    if (isClientClosedFn()) {
+      if (!res.writableEnded) res.end();
+      return { ok: true, emittedAnswerText };
+    }
+
+    if (!emittedAnswerText) {
+      return {
+        ok: false,
+        emittedAnswerText: false,
+        errMsg: `Empty text response from ${providerLabel} model ${modelId}`,
+      };
+    }
+
+    res.write(`data: [DONE]\n\n`);
+    res.end();
+    return { ok: true, emittedAnswerText: true };
+  } catch (err: any) {
+    clearFirstTokenTimer();
+    res.off("close", abortOnClose);
+    if (isClientClosedFn()) {
+      return { ok: false, emittedAnswerText, abortAll: true };
+    }
+    const errMsg =
+      err?.name === "AbortError"
+        ? `${providerLabel} request timed out with ${modelId}`
+        : err?.message || String(err);
+    console.warn(`[${providerLabel}] Exception with model '${modelId}':`, errMsg);
+    return { ok: false, emittedAnswerText, errMsg };
+  }
+}
+
+async function tryNvidiaChat(params: {
+  nvidiaKey: string;
+  recentMessages: any[];
+  fullInstruction: string;
+  enableThoughts: boolean;
+  hasOtherFallbacks: boolean;
+  res: express.Response;
+  isClientClosedFn: () => boolean;
+  onAnswerTextEmitted?: () => void;
+}): Promise<{ ok: boolean; emittedAnswerText?: boolean; error?: string; statusCode?: number }> {
+  const {
+    nvidiaKey,
+    recentMessages,
+    fullInstruction,
+    enableThoughts,
+    hasOtherFallbacks,
+    res,
+    isClientClosedFn,
+    onAnswerTextEmitted,
+  } = params;
+
+  const hasImages = recentMessages.some(
+    (m) =>
+      m?.role === "user" &&
+      Array.isArray(m?.attachments) &&
+      m.attachments.some((att: any) =>
+        String(att?.mimeType || att?.type || "").startsWith("image/")
+      )
+  );
+
+  const nvidiaModelCandidates: Array<{ id: string; supportsImages: boolean }> = hasImages
+    ? [
+        { id: "qwen/qwen4-35b-a3b", supportsImages: true },
+        { id: "meta/llama-3.2-90b-vision-instruct", supportsImages: true },
+        ...(!hasOtherFallbacks
+          ? [{ id: "meta/llama-3.3-70b-instruct", supportsImages: false }]
+          : []),
+      ]
+    : [
+        { id: "qwen/qwen4-35b-a3b", supportsImages: true },
+        { id: "meta/llama-3.3-70b-instruct", supportsImages: false },
+      ];
+
+  let lastNvidiaErr = "NVIDIA NIM failed";
+  let lastNvidiaStatus: number | undefined;
+  const firstTokenTimeoutMs = hasOtherFallbacks ? 18000 : 35000;
+
+  for (const candidate of nvidiaModelCandidates) {
+    const messages = buildOpenAICompatibleMessages(
+      recentMessages,
+      fullInstruction,
+      candidate.supportsImages,
+      { maxHistoryChars: 48000, maxFileChars: 16000, maxImages: 4 }
+    );
+
+    const attempt = await streamOpenAICompatibleRequest({
+      providerLabel: "NVIDIA",
+      endpointUrl: "https://integrate.api.nvidia.com/v1/chat/completions",
+      apiKey: nvidiaKey,
+      modelId: candidate.id,
+      requestBody: {
+        model: candidate.id,
+        messages,
+        stream: true,
+        max_tokens: 4096,
+        temperature: 0.7,
+        top_p: 0.9,
+      },
+      enableThoughts,
+      firstTokenTimeoutMs,
+      res,
+      isClientClosedFn,
+      onAnswerTextEmitted,
+    });
+
+    if (attempt.ok) return { ok: true, emittedAnswerText: true };
+    if (attempt.emittedAnswerText) {
+      return {
+        ok: false,
+        emittedAnswerText: true,
+        error: attempt.errMsg,
+        statusCode: attempt.status,
+      };
+    }
+    if (attempt.errMsg) lastNvidiaErr = attempt.errMsg;
+    if (attempt.status) lastNvidiaStatus = attempt.status;
+    if (attempt.abortAll) break;
+  }
+
+  return { ok: false, error: lastNvidiaErr, statusCode: lastNvidiaStatus };
+}
+
 async function tryGroqChatFallback(params: {
   groqKey: string;
   recentMessages: any[];
@@ -1486,7 +1861,8 @@ async function tryGroqChatFallback(params: {
   enableThoughts: boolean;
   res: express.Response;
   isClientClosedFn: () => boolean;
-}): Promise<{ ok: boolean; error?: string; statusCode?: number }> {
+  onAnswerTextEmitted?: () => void;
+}): Promise<{ ok: boolean; emittedAnswerText?: boolean; error?: string; statusCode?: number }> {
   const {
     groqKey,
     recentMessages,
@@ -1497,6 +1873,7 @@ async function tryGroqChatFallback(params: {
     enableThoughts,
     res,
     isClientClosedFn,
+    onAnswerTextEmitted,
   } = params;
 
   const hasImages = recentMessages.some(
@@ -1551,9 +1928,7 @@ async function tryGroqChatFallback(params: {
   const runGroqAttempt = async (
     candidate: { id: string; supportsImages: boolean; supportsReasoningFormat: boolean },
     opts: { ultraCompact: boolean; includeReasoningParam: boolean }
-  ): Promise<{ ok: boolean; retryCompact?: boolean; abortAll?: boolean; errMsg?: string; status?: number }> => {
-    if (isClientClosedFn()) return { ok: false, abortAll: true };
-
+  ) => {
     const systemPrompt = buildCompactGroqSystemPrompt({
       modelFocusBlock,
       customInstructions,
@@ -1561,13 +1936,13 @@ async function tryGroqChatFallback(params: {
       ultraCompact: opts.ultraCompact,
     });
 
-    const groqMessages = buildGroqMessages(
+    const groqMessages = buildOpenAICompatibleMessages(
       recentMessages,
       systemPrompt,
       candidate.supportsImages,
       opts.ultraCompact
-        ? { maxHistoryChars: 4200, maxFileChars: 1500 }
-        : { maxHistoryChars: 11000, maxFileChars: 3500 }
+        ? { maxHistoryChars: 4200, maxFileChars: 1500, maxImages: 2 }
+        : { maxHistoryChars: 11000, maxFileChars: 3500, maxImages: 3 }
     );
 
     const requestBody: Record<string, unknown> = {
@@ -1581,188 +1956,18 @@ async function tryGroqChatFallback(params: {
       requestBody.reasoning_format = enableThoughts ? "parsed" : "hidden";
     }
 
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 30000);
-    const abortOnClose = () => controller.abort();
-    res.once("close", abortOnClose);
-
-    try {
-      const upstream = await fetch("https://api.groq.com/openai/v1/chat/completions", {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${groqKey}`,
-          "Content-Type": "application/json",
-          Accept: "text/event-stream",
-        },
-        body: JSON.stringify(requestBody),
-        signal: controller.signal,
-      });
-
-      clearTimeout(timeoutId);
-
-      if (!upstream.ok || !upstream.body) {
-        const errJson = (await upstream.json().catch(() => ({}))) as Record<string, any>;
-        const errMsg =
-          errJson?.error?.message || errJson?.message || `Groq HTTP ${upstream.status}`;
-        console.warn(`[Groq] Model '${candidate.id}' failed (${upstream.status}):`, errMsg);
-        res.off("close", abortOnClose);
-
-        // Immediately fail all if API key itself is invalid/unauthorized
-        if (upstream.status === 401 || upstream.status === 403) {
-          return { ok: false, abortAll: true, errMsg, status: upstream.status };
-        }
-
-        const isTokenOrSizeLimit =
-          upstream.status === 413 ||
-          upstream.status === 429 ||
-          /too large|tokens per minute|tpm|context_length|maximum context|reduce/i.test(errMsg);
-        const isParamError = upstream.status === 400;
-
-        return {
-          ok: false,
-          retryCompact: !opts.ultraCompact && (isTokenOrSizeLimit || isParamError),
-          errMsg,
-          status: upstream.status,
-        };
-      }
-
-      const reader = upstream.body.getReader();
-      const decoder = new TextDecoder("utf-8");
-      let sseBuffer = "";
-      let emittedText = false;
-      let insideThinkTag = false;
-      let thinkBuffer = "";
-
-      const emitContentWithThinkParsing = (chunkText: string) => {
-        if (!chunkText) return;
-        thinkBuffer += chunkText;
-
-        while (thinkBuffer.length > 0) {
-          if (!insideThinkTag) {
-            const openIdx = thinkBuffer.indexOf("<think>");
-            if (openIdx === -1) {
-              const lastLt = thinkBuffer.lastIndexOf("<");
-              if (lastLt !== -1 && "<think>".startsWith(thinkBuffer.slice(lastLt))) {
-                const safeOut = thinkBuffer.slice(0, lastLt);
-                if (safeOut) {
-                  emittedText = true;
-                  res.write(`data: ${JSON.stringify({ text: safeOut })}\n\n`);
-                }
-                thinkBuffer = thinkBuffer.slice(lastLt);
-              } else {
-                emittedText = true;
-                res.write(`data: ${JSON.stringify({ text: thinkBuffer })}\n\n`);
-                thinkBuffer = "";
-              }
-              break;
-            }
-            const before = thinkBuffer.slice(0, openIdx);
-            if (before) {
-              emittedText = true;
-              res.write(`data: ${JSON.stringify({ text: before })}\n\n`);
-            }
-            thinkBuffer = thinkBuffer.slice(openIdx + 7);
-            insideThinkTag = true;
-          } else {
-            const closeIdx = thinkBuffer.indexOf("</think>");
-            if (closeIdx === -1) {
-              const lastLt = thinkBuffer.lastIndexOf("<");
-              if (lastLt !== -1 && "</think>".startsWith(thinkBuffer.slice(lastLt))) {
-                const safeThought = thinkBuffer.slice(0, lastLt);
-                if (safeThought && enableThoughts) {
-                  res.write(`data: ${JSON.stringify({ thought: safeThought })}\n\n`);
-                }
-                thinkBuffer = thinkBuffer.slice(lastLt);
-              } else {
-                if (thinkBuffer && enableThoughts) {
-                  res.write(`data: ${JSON.stringify({ thought: thinkBuffer })}\n\n`);
-                }
-                thinkBuffer = "";
-              }
-              break;
-            }
-            const thoughtPart = thinkBuffer.slice(0, closeIdx);
-            if (thoughtPart && enableThoughts) {
-              res.write(`data: ${JSON.stringify({ thought: thoughtPart })}\n\n`);
-            }
-            thinkBuffer = thinkBuffer.slice(closeIdx + 8);
-            insideThinkTag = false;
-          }
-        }
-      };
-
-      while (true) {
-        if (isClientClosedFn()) break;
-        const { value, done } = await reader.read();
-        if (done) break;
-
-        sseBuffer += decoder.decode(value, { stream: true });
-        const lines = sseBuffer.split("\n");
-        sseBuffer = lines.pop() ?? "";
-
-        for (const rawLine of lines) {
-          const line = rawLine.trim();
-          if (!line || !line.startsWith("data:")) continue;
-          const dataPayload = line.slice(5).trim();
-          if (!dataPayload || dataPayload === "[DONE]") continue;
-
-          try {
-            const parsed = JSON.parse(dataPayload);
-            const delta = parsed?.choices?.[0]?.delta;
-            if (!delta) continue;
-
-            const reasoningPart =
-              typeof delta.reasoning === "string"
-                ? delta.reasoning
-                : typeof delta.reasoning_content === "string"
-                  ? delta.reasoning_content
-                  : "";
-            if (reasoningPart && enableThoughts) {
-              res.write(`data: ${JSON.stringify({ thought: reasoningPart })}\n\n`);
-            }
-
-            if (typeof delta.content === "string" && delta.content.length > 0) {
-              emitContentWithThinkParsing(delta.content);
-            }
-          } catch {
-            // ignore partial/malformed JSON chunk
-          }
-        }
-      }
-
-      if (thinkBuffer && !insideThinkTag) {
-        emittedText = true;
-        res.write(`data: ${JSON.stringify({ text: thinkBuffer })}\n\n`);
-        thinkBuffer = "";
-      }
-
-      res.off("close", abortOnClose);
-
-      if (isClientClosedFn()) {
-        if (!res.writableEnded) res.end();
-        return { ok: true };
-      }
-
-      if (!emittedText) {
-        return {
-          ok: false,
-          errMsg: `Empty text response from Groq model ${candidate.id}`,
-        };
-      }
-
-      res.write(`data: [DONE]\n\n`);
-      res.end();
-      return { ok: true };
-    } catch (err: any) {
-      clearTimeout(timeoutId);
-      res.off("close", abortOnClose);
-      if (isClientClosedFn()) return { ok: false, abortAll: true };
-      const errMsg = err?.name === "AbortError"
-        ? `Groq request timed out with ${candidate.id}`
-        : err?.message || String(err);
-      console.warn(`[Groq] Exception with model '${candidate.id}':`, errMsg);
-      return { ok: false, errMsg };
-    }
+    return streamOpenAICompatibleRequest({
+      providerLabel: "Groq",
+      endpointUrl: "https://api.groq.com/openai/v1/chat/completions",
+      apiKey: groqKey,
+      modelId: candidate.id,
+      requestBody,
+      enableThoughts,
+      firstTokenTimeoutMs: 25000,
+      res,
+      isClientClosedFn,
+      onAnswerTextEmitted,
+    });
   };
 
   for (const candidate of groqModelCandidates) {
@@ -1770,7 +1975,15 @@ async function tryGroqChatFallback(params: {
       ultraCompact: false,
       includeReasoningParam: true,
     });
-    if (firstAttempt.ok) return { ok: true };
+    if (firstAttempt.ok) return { ok: true, emittedAnswerText: true };
+    if (firstAttempt.emittedAnswerText) {
+      return {
+        ok: false,
+        emittedAnswerText: true,
+        error: firstAttempt.errMsg,
+        statusCode: firstAttempt.status,
+      };
+    }
     if (firstAttempt.errMsg) lastGroqErr = firstAttempt.errMsg;
     if (firstAttempt.status) lastGroqStatus = firstAttempt.status;
     if (firstAttempt.abortAll) break;
@@ -1780,7 +1993,15 @@ async function tryGroqChatFallback(params: {
         ultraCompact: true,
         includeReasoningParam: false,
       });
-      if (retryAttempt.ok) return { ok: true };
+      if (retryAttempt.ok) return { ok: true, emittedAnswerText: true };
+      if (retryAttempt.emittedAnswerText) {
+        return {
+          ok: false,
+          emittedAnswerText: true,
+          error: retryAttempt.errMsg,
+          statusCode: retryAttempt.status,
+        };
+      }
       if (retryAttempt.errMsg) lastGroqErr = retryAttempt.errMsg;
       if (retryAttempt.status) lastGroqStatus = retryAttempt.status;
       if (retryAttempt.abortAll) break;
@@ -1790,14 +2011,16 @@ async function tryGroqChatFallback(params: {
   return { ok: false, error: lastGroqErr, statusCode: lastGroqStatus };
 }
 
-// API Chat Endpoint with Server-Sent Events (SSE) Streaming & Fallback handling (Gemini -> Groq)
+// API Chat Endpoint with Server-Sent Events (SSE) Streaming & Cascade Failover
+// Primary: NVIDIA NIM (NVIDIA_API_KEY) -> Backup 1: Gemini (GEMINI_API_KEY) -> Backup 2: Groq (GROQ_API_KEY)
 app.post("/api/chat", async (req, res) => {
+  const nvidiaKey = getServerNvidiaApiKey();
   const apiKey = getServerGeminiApiKey();
   const groqKey = getServerGroqApiKey();
-  if (!apiKey && !groqKey) {
+  if (!nvidiaKey && !apiKey && !groqKey) {
     return res.status(500).json({
       error:
-        "Aucune clé API IA configurée sur le serveur. Ajoutez GEMINI_API_KEY ou GROQ_API_KEY dans votre fichier .env (en local) ou dans Settings > Secrets.",
+        "Aucune clé API IA configurée sur le serveur. Ajoutez NVIDIA_API_KEY, GEMINI_API_KEY ou GROQ_API_KEY dans votre fichier .env (en local) ou dans les variables d'environnement.",
     });
   }
 
@@ -1837,6 +2060,19 @@ app.post("/api/chat", async (req, res) => {
 
   // Keep last 16 messages to match app behavior and stay within payload/token budgets
   const recentMessages = messages.slice(-16);
+
+  const hasBinaryNonImageAttachment = recentMessages.some(
+    (m: any) =>
+      Array.isArray(m?.attachments) &&
+      m.attachments.some((att: any) => {
+        const mime = String(att?.mimeType || att?.type || "");
+        return (
+          mime === "application/pdf" ||
+          mime.startsWith("audio/") ||
+          mime.startsWith("video/")
+        );
+      })
+  );
 
   const contents = recentMessages.map((m: any) => {
     const parts: any[] = [];
@@ -1934,15 +2170,53 @@ app.post("/api/chat", async (req, res) => {
   let streamedSuccessfully = false;
   let emittedAnswerTextToClient = false;
   let lastError: unknown = null;
+  let nvidiaFailureDetail: string | null = null;
+  let nvidiaFailureStatus: number | undefined;
+  let geminiFailureDetail: string | null = null;
+  let groqFailureDetail: string | null = null;
+  let groqFailureStatus: number | undefined;
+
   const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
-  if (apiKey) {
+  const runNvidiaProvider = async () => {
+    if (!nvidiaKey || streamedSuccessfully || emittedAnswerTextToClient || isClientClosed) {
+      return;
+    }
+    console.info("[Chat] Calling NVIDIA NIM primary inference (qwen/qwen4-35b-a3b)...");
+    const nvidiaResult = await tryNvidiaChat({
+      nvidiaKey,
+      recentMessages,
+      fullInstruction,
+      enableThoughts,
+      hasOtherFallbacks: Boolean(apiKey || groqKey),
+      res,
+      isClientClosedFn: () => isClientClosed,
+      onAnswerTextEmitted: () => {
+        emittedAnswerTextToClient = true;
+      },
+    });
+    if (nvidiaResult.ok) {
+      streamedSuccessfully = true;
+    } else if (nvidiaResult.error) {
+      nvidiaFailureDetail = extractInnerErrorDetail(nvidiaResult.error);
+      nvidiaFailureStatus = nvidiaResult.statusCode;
+      if (!lastError) {
+        lastError = new Error(nvidiaResult.error);
+      }
+    }
+  };
+
+  const runGeminiProvider = async () => {
+    if (!apiKey || streamedSuccessfully || emittedAnswerTextToClient || isClientClosed) {
+      return;
+    }
     const ai = createGeminiClient();
-    const maxAttemptsPerModel = groqKey ? 1 : 2;
-    const GEMINI_FIRST_CHUNK_TIMEOUT_MS = groqKey ? 14000 : 35000;
+    const hasBackup = Boolean(groqKey || (hasBinaryNonImageAttachment && nvidiaKey));
+    const maxAttemptsPerModel = hasBackup ? 1 : 2;
+    const GEMINI_FIRST_CHUNK_TIMEOUT_MS = hasBackup ? 14000 : 35000;
 
     for (const currentModel of fallbackModels) {
-      if (isClientClosed) break;
+      if (isClientClosed || streamedSuccessfully || emittedAnswerTextToClient) break;
 
       for (let attempt = 0; attempt < maxAttemptsPerModel; attempt++) {
         if (isClientClosed) break;
@@ -2032,10 +2306,12 @@ app.post("/api/chat", async (req, res) => {
           const isTimeoutErr =
             (err instanceof Error && err.name === "AbortError") ||
             /aborted|timeout/i.test(rawErrStr);
-          lastError = isTimeoutErr
+          const geminiErr = isTimeoutErr
             ? new Error("Gemini upstream 503 timeout (slow response under high traffic)")
             : err;
-          const errStr = String(lastError instanceof Error ? lastError.message : lastError);
+          lastError = geminiErr;
+          const errStr = String(geminiErr instanceof Error ? geminiErr.message : geminiErr);
+          geminiFailureDetail = extractInnerErrorDetail(errStr);
           console.warn(
             `[Gemini] Attempt ${attempt + 1} with model '${currentModel}' failed:`,
             errStr
@@ -2054,13 +2330,12 @@ app.post("/api/chat", async (req, res) => {
             errStr.includes("Service Unavailable") ||
             isTimeoutErr;
 
-          if (!groqKey && isCongestionErr) {
+          if (!hasBackup && isCongestionErr) {
             await sleep(800);
             continue;
           }
 
-          // When Groq fallback is configured, immediately fail over to Groq on 503/429/timeout
-          if (groqKey && isCongestionErr) {
+          if (hasBackup && isCongestionErr) {
             break;
           }
 
@@ -2079,7 +2354,7 @@ app.post("/api/chat", async (req, res) => {
         lastErrStr.includes("Service Unavailable") ||
         lastErrStr.includes("timeout");
 
-      if (groqKey && isGeminiCongested) {
+      if (hasBackup && isGeminiCongested) {
         break;
       }
       if (
@@ -2091,13 +2366,12 @@ app.post("/api/chat", async (req, res) => {
         break;
       }
     }
-  }
+  };
 
-  // Automatic Groq Fallback when Gemini is unavailable, slow, rate-limited (429), overloaded (503), or missing
-  let groqFailureDetail: string | null = null;
-  let groqFailureStatus: number | undefined;
-
-  if (!streamedSuccessfully && !emittedAnswerTextToClient && !isClientClosed && groqKey) {
+  const runGroqProvider = async () => {
+    if (!groqKey || streamedSuccessfully || emittedAnswerTextToClient || isClientClosed) {
+      return;
+    }
     console.info("[Chat] Falling back to Groq LPU inference...");
     const groqResult = await tryGroqChatFallback({
       groqKey,
@@ -2109,6 +2383,9 @@ app.post("/api/chat", async (req, res) => {
       enableThoughts,
       res,
       isClientClosedFn: () => isClientClosed,
+      onAnswerTextEmitted: () => {
+        emittedAnswerTextToClient = true;
+      },
     });
     if (groqResult.ok) {
       streamedSuccessfully = true;
@@ -2119,20 +2396,55 @@ app.post("/api/chat", async (req, res) => {
         lastError = new Error(groqResult.error);
       }
     }
+  };
+
+  // Cascade Execution:
+  // - Standard (text, code, images, data): NVIDIA NIM (Primary) -> Gemini (Backup 1) -> Groq (Backup 2)
+  // - Binary PDF/Audio/Video (needs Gemini inlineData): Gemini (Primary) -> NVIDIA (Backup 1) -> Groq (Backup 2)
+  if (hasBinaryNonImageAttachment && apiKey) {
+    await runGeminiProvider();
+    await runNvidiaProvider();
+    await runGroqProvider();
+  } else {
+    await runNvidiaProvider();
+    if (!streamedSuccessfully && !emittedAnswerTextToClient && !isClientClosed && apiKey) {
+      console.info("[Chat] NVIDIA unavailable, failing over to Gemini Backup 1...");
+      await runGeminiProvider();
+    }
+    await runGroqProvider();
   }
 
   if (!streamedSuccessfully && !isClientClosed && !res.writableEnded) {
     let userFriendlyError = getFriendlyErrorMessage(lastError);
-    if (groqFailureDetail) {
+
+    if (nvidiaFailureDetail && !apiKey && !groqKey) {
+      if (nvidiaFailureStatus === 401 || nvidiaFailureStatus === 403) {
+        userFriendlyError =
+          "La clé API NVIDIA (NVIDIA_API_KEY) est invalide ou expirée. Vérifiez sa valeur dans votre .env ou vos variables d'environnement Render.";
+      } else {
+        userFriendlyError = `Le fournisseur NVIDIA n'a pas pu répondre (${nvidiaFailureDetail.slice(0, 180)}). Veuillez réessayer.`;
+      }
+    } else if (nvidiaFailureDetail && (geminiFailureDetail || groqFailureDetail)) {
+      const hasOnlyAuthFailure =
+        (nvidiaFailureStatus === 401 || nvidiaFailureStatus === 403) && !apiKey && groqFailureStatus === 401;
+      if (hasOnlyAuthFailure) {
+        userFriendlyError =
+          "La clé API NVIDIA (NVIDIA_API_KEY) et le relais de secours ont refusé l'authentification. Vérifiez vos variables d'environnement.";
+      } else {
+        userFriendlyError =
+          "Tous les fournisseurs IA (NVIDIA principal, Gemini et Groq en secours) sont temporairement indisponibles ou surchargés. Cliquez sur 'Réessayer'.";
+      }
+    } else if (groqFailureDetail) {
       if (groqFailureStatus === 401 || groqFailureStatus === 403) {
         userFriendlyError =
-          "Les serveurs Gemini sont temporairement surchargés et le relais Groq a refusé la clé (GROQ_API_KEY invalide ou expirée). Vérifiez GROQ_API_KEY dans vos variables d'environnement.";
-      } else if (!apiKey) {
+          "Les serveurs principaux sont temporairement indisponibles et le relais Groq a refusé la clé (GROQ_API_KEY invalide ou expirée). Vérifiez GROQ_API_KEY dans vos variables d'environnement.";
+      } else if (!apiKey && !nvidiaKey) {
         userFriendlyError = `Le relais Groq n'a pas pu répondre (${groqFailureDetail.slice(0, 180)}). Veuillez réessayer.`;
       } else {
-        userFriendlyError = `Les serveurs Gemini sont temporairement saturés et le relais Groq a également échoué (${groqFailureDetail.slice(0, 180)}). Cliquez sur 'Réessayer'.`;
+        userFriendlyError = `Les serveurs principaux sont temporairement saturés et le relais Groq a également échoué (${groqFailureDetail.slice(0, 180)}). Cliquez sur 'Réessayer'.`;
       }
     }
+
     res.write(`data: ${JSON.stringify({ error: userFriendlyError })}\n\n`);
     res.write(`data: [DONE]\n\n`);
     res.end();
@@ -2367,9 +2679,13 @@ async function setupViteOrStatic() {
   setupLiveVoiceWebSocket(server);
 
   server.listen(PORT, "0.0.0.0", () => {
-    const key = getServerGeminiApiKey();
-    const keyHint = key ? `configured (ends with ...${key.slice(-4)})` : "missing";
-    console.log(`Tchoumi IA Server listening on http://0.0.0.0:${PORT} | GEMINI_API_KEY: ${keyHint}`);
+    const nvidia = getServerNvidiaApiKey();
+    const gemini = getServerGeminiApiKey();
+    const groq = getServerGroqApiKey();
+    const fmt = (k: string) => (k ? `configured (...${k.slice(-4)})` : "missing");
+    console.log(
+      `Tchoumi IA Server listening on http://0.0.0.0:${PORT} | NVIDIA: ${fmt(nvidia)} | GEMINI: ${fmt(gemini)} | GROQ: ${fmt(groq)}`
+    );
   });
 }
 

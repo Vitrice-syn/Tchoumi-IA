@@ -42,7 +42,10 @@ export function formatFriendlyErrorMessage(rawError: unknown): string {
     msg.startsWith("Le modèle Gemini") ||
     msg.startsWith("Limite de requêtes") ||
     msg.startsWith("Les serveurs Gemini") ||
+    msg.startsWith("Le fournisseur NVIDIA") ||
+    msg.startsWith("La clé API NVIDIA") ||
     msg.startsWith("Le relais Groq") ||
+    msg.startsWith("Tous les fournisseurs IA") ||
     msg.startsWith("Aucune clé API IA") ||
     msg.startsWith("Le service d'image") ||
     msg.startsWith("Le générateur d'images") ||
