@@ -827,6 +827,139 @@ app.get("/api/image/render", async (req, res) => {
   });
 });
 
+// Temporary in-memory store for Pollinations image-to-image edits
+interface TempEditImageEntry {
+  buffer: Buffer;
+  mimeType: string;
+  expiresAt: number;
+}
+const tempEditImagesCache = new Map<string, TempEditImageEntry>();
+const MAX_TEMP_EDIT_IMAGES = 20;
+
+function saveTempEditImage(id: string, entry: TempEditImageEntry) {
+  const now = Date.now();
+  for (const [key, val] of tempEditImagesCache.entries()) {
+    if (val.expiresAt <= now) tempEditImagesCache.delete(key);
+  }
+  while (tempEditImagesCache.size >= MAX_TEMP_EDIT_IMAGES) {
+    const oldest = tempEditImagesCache.keys().next().value;
+    if (oldest) tempEditImagesCache.delete(oldest);
+    else break;
+  }
+  tempEditImagesCache.set(id, entry);
+}
+
+app.get("/api/image/temp/:id", (req, res) => {
+  const id = String(req.params.id || "").trim();
+  if (!/^[a-zA-Z0-9_-]{8,64}$/.test(id)) {
+    return res.status(400).json({ error: "Identifiant invalide." });
+  }
+  const entry = tempEditImagesCache.get(id);
+  if (!entry || entry.expiresAt <= Date.now()) {
+    tempEditImagesCache.delete(id);
+    return res.status(404).json({ error: "Image temporaire expirée." });
+  }
+  res.setHeader("Content-Type", entry.mimeType);
+  res.setHeader("Cache-Control", "no-store");
+  return res.status(200).send(entry.buffer);
+});
+
+app.post("/api/image/edit", async (req, res) => {
+  const imageDataUrl = String(req.body?.imageDataUrl || "").trim();
+  const prompt = String(req.body?.prompt || "").trim().slice(0, 800);
+
+  if (!imageDataUrl || !prompt) {
+    return res.status(400).json({ error: "Image source et instructions de modification requises." });
+  }
+
+  const match = /^data:(image\/[a-zA-Z0-9.+-]+);base64,([A-Za-z0-9+/=]+)$/.exec(imageDataUrl);
+  if (!match) {
+    return res.status(400).json({ error: "Format d'image invalide (data URL base64 attendue)." });
+  }
+
+  const mimeType = match[1];
+  const buffer = Buffer.from(match[2], "base64");
+  if (buffer.byteLength > 10 * 1024 * 1024) {
+    return res.status(413).json({ error: "L'image dépasse la limite de 10 Mo." });
+  }
+
+  const pollinationsKey = (process.env.POLLINATIONS_API_KEY || "")
+    .trim()
+    .replace(/^["']|["']$/g, "");
+  if (!pollinationsKey) {
+    return res.status(503).json({
+      error:
+        "La transformation IA par Pollinations nécessite POLLINATIONS_API_KEY sur le serveur. Utilisez les zones de retouche directe ci-contre pour modifier le texte et exporter en PNG HD instantanément.",
+    });
+  }
+
+  const rawAppUrl = (process.env.APP_URL || "").trim().replace(/\/+$/, "");
+  const hostHeader = String(req.get("host") || "").trim();
+  const proto = req.get("x-forwarded-proto") || req.protocol || "https";
+  const computedOrigin =
+    rawAppUrl && /^https?:\/\//i.test(rawAppUrl)
+      ? rawAppUrl
+      : hostHeader && !/^(localhost|127\.0\.0\.1)(:\d+)?$/i.test(hostHeader)
+        ? `${proto}://${hostHeader}`
+        : "";
+
+  if (!computedOrigin) {
+    return res.status(503).json({
+      error:
+        "L'URL publique du serveur (APP_URL) n'est pas joignable en local pour Pollinations Kontext. Utilisez l'éditeur de calques et filtres intégré ci-contre pour modifier et télécharger votre image en PNG HD.",
+    });
+  }
+
+  const tempId = `edit_${Date.now()}_${crypto.randomBytes(6).toString("hex")}`;
+  saveTempEditImage(tempId, {
+    buffer,
+    mimeType,
+    expiresAt: Date.now() + 5 * 60 * 1000,
+  });
+
+  const tempImageUrl = `${computedOrigin}/api/image/temp/${tempId}`;
+  const encodedPrompt = encodeURIComponent(prompt);
+  const encodedRef = encodeURIComponent(tempImageUrl);
+  const models = ["kontext", "nanobanana"];
+
+  for (const model of models) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 35000);
+    try {
+      const upstream = await fetch(
+        `https://gen.pollinations.ai/image/${encodedPrompt}?model=${model}&image=${encodedRef}&nologo=true`,
+        {
+          headers: {
+            Authorization: `Bearer ${pollinationsKey}`,
+            Accept: "image/*,*/*;q=0.8",
+          },
+          signal: controller.signal,
+        }
+      );
+      clearTimeout(timer);
+
+      const ct = (upstream.headers.get("content-type") || "").toLowerCase();
+      if (!upstream.ok || !ct.startsWith("image/")) continue;
+
+      const outBuf = Buffer.from(await upstream.arrayBuffer());
+      if (outBuf.byteLength < 2048) continue;
+
+      tempEditImagesCache.delete(tempId);
+      return res.json({
+        imageDataUrl: `data:${ct};base64,${outBuf.toString("base64")}`,
+      });
+    } catch {
+      clearTimeout(timer);
+    }
+  }
+
+  tempEditImagesCache.delete(tempId);
+  return res.status(502).json({
+    error:
+      "Le moteur IA d'édition d'image n'a pas pu traiter la requête. Modifiez directement les zones de texte et filtres dans le studio ci-contre.",
+  });
+});
+
 // Video Generation via Hugging Face Inference Providers (Wan 2.2 / Wan 2.1 / LTX-Video / HunyuanVideo)
 interface CachedVideoEntry {
   buffer: Buffer;
@@ -1360,10 +1493,13 @@ function buildCompactGroqSystemPrompt(params: {
     "Langue principale : réponds toujours en français clair, structuré, pédagogique et professionnel (sauf demande contraire).",
     "Capacités & règles :",
     "- Sciences & Mathématiques : écris les formules en LaTeX ($...$ en ligne, $$...$$ en bloc) et détaille chaque étape avec les unités SI.",
-    "- Programmation, Architecture, Data & Tableaux : fournis du code propre et des tableaux Markdown (| Col | ... |) lorsque l'utilisateur compare, planifie ou demande un tableau.",
-    "- Neuro-imagerie / IRM : analyse les séquences (T1, T2/FLAIR, DWI/ADC, SWI) de façon structurée et rappelle toujours que l'analyse doit être validée par un neuro-radiologue ou médecin.",
+    "- Graphiques & Dashboards (TOUS types mondiaux) : dès qu'on demande des statistiques, courbes, KPIs ou capacités d'analyse, produis des blocs ```chart (type: line|bar|horizontalBar|stackedBar|area|stackedArea|pie|donut|radar|scatter|bubble|composed|radial|gauge|funnel|treemap|waterfall|heatmap|kpi|table) ou ```chart-grid (2 colonnes) avec JSON valide, + un encadré > 📈 **Analyse statistique complète**.",
+    "- Studio Canva (Flyers, Affiches, Logos, Cartes de visite, Bannières) : utilise un bloc ```design JSON ({ template, brandName, monogram, badge, title, subtitle, highlights, dateOrTag, location, phone, email, website, priceOrOffer, ctaText, primaryColor, accentColor, bgColor, logoSymbol, backgroundPrompt }).",
+    "- Retouche d'image importée : quand l'utilisateur envoie une image et demande de modifier un texte, prix, date, numéro ou style, génère un bloc ```image-edit JSON ({ summary, aiEditPrompt, filters, patches: [{ x, y, width, height, patchBg, text, color, fontSizePct, fontWeight, align }] }) avec coordonnées 0-100%.",
+    "- Programmation, Architecture, Data & Tableaux : fournis du code propre et des tableaux Markdown (| Col | ... |).",
+    "- Neuro-imagerie / IRM : analyse les séquences (T1, T2/FLAIR, DWI/ADC, SWI) de façon structurée et rappelle la validation médicale.",
     "- Vidéos & Images : ne génère jamais de faux JSON d'outil comme '{\"action\":\"dalle.text2im\"}'. Pour les liens publics YouTube/TikTok/Facebook/Instagram, informe l'utilisateur que le lecteur MP4 intégré gère l'extraction.",
-    "- Sécurité & éthique : enseigne uniquement la cybersécurité défensive / hacking éthique ; refuse fraude, piratage illégal, vol de données ou attaques.",
+    "- Sécurité & éthique : enseigne uniquement la cybersécurité défensive / hacking éthique ; refuse fraude, piratage illégal ou vol de données.",
     "- Photos officielles du créateur (uniquement si demandées explicitement) : /images/tchoumi/tchoumi_1.jpg jusqu'à /images/tchoumi/tchoumi_5.jpg.",
   ].join("\n");
 

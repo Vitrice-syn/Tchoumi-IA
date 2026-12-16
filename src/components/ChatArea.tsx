@@ -2497,17 +2497,35 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
           </div>
         ) : (
           <div className="max-w-3xl mx-auto w-full px-3 sm:px-6 pt-4 pb-10 space-y-6 min-w-0">
-            {messages.map((msg, idx) => (
-              <MessageItem 
-                key={msg.id} 
-                message={msg} 
-                userPhotoURL={userPhotoURL}
-                onEdit={onEditMessage}
-                onRetry={onRetry}
-                isStreaming={isLoading && idx === messages.length - 1 && msg.role === 'assistant'}
-                language={settings.language}
-              />
-            ))}
+            {messages.map((msg, idx) => {
+              let contextImageUrl: string | undefined;
+              if (msg.role === 'assistant') {
+                for (let j = idx - 1; j >= 0; j--) {
+                  const prev = messages[j];
+                  const imgAtt = prev?.attachments?.find(
+                    (att) =>
+                      Boolean(att?.dataUrl) &&
+                      (att.type?.startsWith('image/') || att.mimeType?.startsWith('image/'))
+                  );
+                  if (imgAtt?.dataUrl) {
+                    contextImageUrl = imgAtt.dataUrl;
+                    break;
+                  }
+                }
+              }
+              return (
+                <MessageItem
+                  key={msg.id}
+                  message={msg}
+                  userPhotoURL={userPhotoURL}
+                  contextImageUrl={contextImageUrl}
+                  onEdit={onEditMessage}
+                  onRetry={onRetry}
+                  isStreaming={isLoading && idx === messages.length - 1 && msg.role === 'assistant'}
+                  language={settings.language}
+                />
+              );
+            })}
             {isLoading && (messages.length === 0 || messages[messages.length - 1].role !== 'assistant') && (
               <div className="w-full space-y-3 py-1">
                 <div className="flex items-center gap-2.5">

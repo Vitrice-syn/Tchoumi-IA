@@ -767,17 +767,23 @@ export default function App() {
 
     const isCreatorPhotoQuery = /(tchoumi|vitrice|cr[eé]ateur|fondateur)/i.test(normalizedPrompt);
 
+    const isCanvaDesignRequest =
+      !normalizedPrompt.toLowerCase().startsWith('/image') &&
+      !normalizedPrompt.toLowerCase().startsWith('/imagine') &&
+      /(flyer|affiche|poster|logo|carte\s+de\s+visite|banni[eè]re|d[eé]pliant|canva|miniature|catalogue|menu\s+restaurant)/i.test(normalizedPrompt);
+
     const isDirectImageRequest =
       !socialVideoMatch &&
       !isDirectVideoRequest &&
       !hasImageAttachment &&
       !isCreatorPhotoQuery &&
-      !isQuestionAboutMedia && (
+      !isQuestionAboutMedia &&
+      !isCanvaDesignRequest && (
         normalizedPrompt.toLowerCase().startsWith('/image') ||
         normalizedPrompt.toLowerCase().startsWith('/imagine') ||
-        /(g[eéèê]n[eéèê]r|cr[eéèê]|dessin|pein|illustr|fai[st]|faire|produi|r[eé]alis|rend|montr|donn|imagin|veux|souhait|draw|paint|generat|creat|make|design|show).*(image|dessin|illustration|visuel|portrait|photo|tableau d'art|peinture|picture|artwork|avatar|logo|affiche|poster|banni[eè]re|wallpaper|fond d'[eé]cran)/i.test(normalizedPrompt) ||
+        /(g[eéèê]n[eéèê]r|cr[eéèê]|dessin|pein|illustr|fai[st]|faire|produi|r[eé]alis|rend|montr|donn|imagin|veux|souhait|draw|paint|generat|creat|make|design|show).*(image|dessin|illustration|visuel|portrait|photo|tableau d'art|peinture|picture|artwork|avatar|wallpaper|fond d'[eé]cran)/i.test(normalizedPrompt) ||
         /^(dessine|peins|illustre)(-moi|-nous)?\s+/i.test(normalizedPrompt) ||
-        /^(une?\s+)?(image|photo|dessin|illustration|portrait|logo|affiche|wallpaper|fond d'[eé]cran)\s+(de|d'|du|des|d'un|d'une|pour|sur|avec|about|of)/i.test(normalizedPrompt)
+        /^(une?\s+)?(image|photo|dessin|illustration|portrait|wallpaper|fond d'[eé]cran)\s+(de|d'|du|des|d'un|d'une|pour|sur|avec|about|of)/i.test(normalizedPrompt)
       );
 
     // Enforce daily quota limits for Free / Plus tiers before triggering generation

@@ -14,13 +14,21 @@ import {
 } from 'lucide-react';
 import { cn } from '../lib/utils';
 import { motion, AnimatePresence } from 'motion/react';
-import { DataChartRenderer, ChartDataPayload } from './DataChartRenderer';
+import {
+  DataChartRenderer,
+  ChartDataPayload,
+  ChartGridRenderer,
+  ChartGridPayload,
+} from './DataChartRenderer';
+import { CanvaDesignStudio, DesignStudioPayload } from './CanvaDesignStudio';
+import { ImageEditStudio, ImageEditPayload } from './ImageEditStudio';
 import { MediaGenerationLoader } from './MediaGenerationLoader';
 import { TchoumiLogo } from './TchoumiLogo';
 
 interface MessageItemProps {
   message: Message;
   userPhotoURL?: string | null;
+  contextImageUrl?: string;
   onEdit?: (id: string, newContent: string) => void;
   onRetry?: (messageId?: string) => void;
   isStreaming?: boolean;
@@ -97,6 +105,7 @@ const TableRenderer: React.FC<{ children: React.ReactNode }> = ({ children }) =>
 
 export const MessageItem: React.FC<MessageItemProps> = ({
   message,
+  contextImageUrl,
   onEdit,
   onRetry,
   isStreaming = false,
@@ -785,6 +794,13 @@ export const MessageItem: React.FC<MessageItemProps> = ({
                     pre({ children }) {
                       return <div className="w-full min-w-0 max-w-full not-prose my-3 sm:my-4">{children}</div>;
                     },
+                    blockquote({ children }) {
+                      return (
+                        <blockquote className="my-4 rounded-2xl border border-white/12 bg-[#11131a] p-4 sm:p-5 text-[#e6e9f0] shadow-lg not-italic [&>div:first-child]:font-semibold [&>div:first-child]:text-white [&>p:first-child]:font-semibold [&>p:first-child]:text-white [&_ul]:my-2 [&_ul]:space-y-1 [&_li]:text-[14px] sm:[&_li]:text-[14.5px] [&_li]:text-gray-200">
+                          {children}
+                        </blockquote>
+                      );
+                    },
                     table({ children }) {
                       return <TableRenderer>{children}</TableRenderer>;
                     },
@@ -865,23 +881,81 @@ export const MessageItem: React.FC<MessageItemProps> = ({
                       );
                     },
                     code({ inline, className, children, ...props }: any) {
-                      const match = /language-(\w+)/.exec(className || '');
+                      const match = /language-([a-zA-Z0-9_-]+)/.exec(className || '');
                       const codeString = String(children).replace(/\n$/, '');
                       const lang = match ? match[1].toLowerCase() : '';
 
                       const isBlock = !inline && (Boolean(match) || codeString.includes('\n'));
 
+                      const renderStreamingCard = (label: string) => (
+                        <div className="my-4 rounded-2xl border border-white/10 bg-[#0b0d14] p-4 flex items-center gap-3 not-prose shadow-lg">
+                          <div className="w-4 h-4 rounded-full border-2 border-indigo-400 border-t-transparent animate-spin shrink-0" />
+                          <span className="text-xs sm:text-sm text-gray-300 font-medium">{label}</span>
+                        </div>
+                      );
+
+                      if (isBlock && (lang === 'chart-grid' || lang === 'dashboard')) {
+                        try {
+                          const parsed: ChartGridPayload = JSON.parse(codeString.trim());
+                          if (parsed && Array.isArray(parsed.charts) && parsed.charts.length > 0) {
+                            return <ChartGridRenderer payload={parsed} />;
+                          }
+                        } catch {
+                          if (isStreaming) {
+                            return renderStreamingCard('Génération du tableau de bord statistique...');
+                          }
+                        }
+                      }
+
+                      if (
+                        isBlock &&
+                        (lang === 'design' || lang === 'canva' || lang === 'flyer' || lang === 'logo')
+                      ) {
+                        try {
+                          const parsed: DesignStudioPayload = JSON.parse(codeString.trim());
+                          if (parsed && (parsed.title || parsed.brandName)) {
+                            return <CanvaDesignStudio payload={parsed} />;
+                          }
+                        } catch {
+                          if (isStreaming) {
+                            return renderStreamingCard('Création du design professionnel (Studio Canva)...');
+                          }
+                        }
+                      }
+
+                      if (isBlock && (lang === 'image-edit' || lang === 'edit-image')) {
+                        try {
+                          const parsed: ImageEditPayload = JSON.parse(codeString.trim());
+                          if (parsed && (Array.isArray(parsed.patches) || parsed.filters || parsed.aiEditPrompt)) {
+                            return <ImageEditStudio payload={parsed} sourceImageUrl={contextImageUrl} />;
+                          }
+                        } catch {
+                          if (isStreaming) {
+                            return renderStreamingCard('Préparation des retouches sur votre image...');
+                          }
+                        }
+                      }
+
                       if (isBlock && (lang === 'chart' || lang === 'recharts' || lang === 'json' || className?.includes('chart'))) {
                         try {
                           const trimmed = codeString.trim();
-                          if (trimmed.startsWith('{') && (trimmed.includes('"data"') || trimmed.includes('"type"') || trimmed.includes('data:'))) {
-                            const parsed: ChartDataPayload = JSON.parse(trimmed);
-                            if (parsed && Array.isArray(parsed.data) && parsed.data.length > 0) {
-                              return <DataChartRenderer payload={parsed} />;
+                          if (trimmed.startsWith('{')) {
+                            const parsedAny = JSON.parse(trimmed);
+                            if (parsedAny && Array.isArray(parsedAny.charts) && parsedAny.charts.length > 0) {
+                              return <ChartGridRenderer payload={parsedAny as ChartGridPayload} />;
+                            }
+                            if (
+                              parsedAny &&
+                              ((Array.isArray(parsedAny.data) && parsedAny.data.length > 0) ||
+                                (Array.isArray(parsedAny.kpis) && parsedAny.kpis.length > 0))
+                            ) {
+                              return <DataChartRenderer payload={parsedAny as ChartDataPayload} />;
                             }
                           }
                         } catch {
-                          // fallback to syntax highlighter
+                          if (isStreaming && lang === 'chart') {
+                            return renderStreamingCard('Génération du graphique interactif...');
+                          }
                         }
                       }
 
