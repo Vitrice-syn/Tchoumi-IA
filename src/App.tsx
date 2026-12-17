@@ -28,6 +28,12 @@ import { AI_NAME, AI_AVATAR_URL } from './constants';
 import { translations } from './lib/translations';
 import { WorkspacePromoCard } from './components/WorkspacePromoCard';
 import { gatherWorkspaceContextForPrompt, promptNeedsWorkspace } from './lib/workspace';
+import { gatherFounderDatabaseContext, isFounderIdentity } from './lib/founderDbAssistant';
+import {
+  buildCareerProfileContext,
+  extractAndMergeProfileFromPrompt,
+  loadCareerProfile,
+} from './lib/careerRadar';
 
 const DEFAULT_SETTINGS: AppSettings = {
   plan: 'free',
@@ -162,7 +168,7 @@ export default function App() {
     return DEFAULT_SETTINGS;
   });
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
-  const [activeView, setActiveView] = useState<'chat' | 'settings'>('chat');
+  const [activeView, setActiveView] = useState<'chat' | 'settings' | 'radar'>('chat');
   const [settingsCategory, setSettingsCategory] = useState<string>('general');
   const [isSidebarOpen, setIsSidebarOpen] = useState(() => {
     if (typeof window !== 'undefined') {
@@ -767,9 +773,22 @@ export default function App() {
 
     const isCreatorPhotoQuery = /(tchoumi|vitrice|cr[eé]ateur|fondateur)/i.test(normalizedPrompt);
 
+    const isFounderDbQuery =
+      isFounderIdentity(user?.email) &&
+      /\b(base\s+de\s+donn[eé]es?|firestore|bdd|utilisateurs?|users?|abonn[eé]s?|plan\s+(free|plus|pro|ultra)|demandes?\s+d'?abonnement|requ[eê]tes?|suspend|avert|r[eé]activ|dashboard|panneau\s+admin|statistiques?\s+utilisateurs?|comptes?)\b/i.test(normalizedPrompt);
+
+    const isOpportunityOrLeadPrompt =
+      /(offre[s]?\s+d['’]emploi|recrutement|profil[s]?\s+(?:des?\s+)?employeurs?|postuler|opportunit[eé]s?\s+de\s+travail|appel[s]?\s+d['’]offres?|clients?\s+int[eé]ress[eé]s?|gens\s+(?:qui\s+sont\s+)?int[eé]ress[eé]s?|vendre\s+(?:mon|un|des)\s+produits?|prospection|r[eé]seaux?\s+sociaux|dans\s+ma\s+zone)/i.test(normalizedPrompt);
+
+    const isJobSearchChatPrompt =
+      !isFounderDbQuery &&
+      !isQuestionAboutMedia &&
+      /(offre[s]?\s+d['’]emploi|recrutement|cherche\s+(?:un|du|des|un\s+nouve(?:au|l))\s+(?:emploi|emplois|travail|poste|stage)|trouve(?:r|-moi)?\s+(?:des\s+)?(?:offres?|emplois?|postes?)|profil[s]?\s+(?:des?\s+)?employeurs?|opportunit[eé]s?\s+de\s+travail|appel[s]?\s+d['’]offres?)/i.test(normalizedPrompt);
+
     const isCanvaDesignRequest =
       !normalizedPrompt.toLowerCase().startsWith('/image') &&
       !normalizedPrompt.toLowerCase().startsWith('/imagine') &&
+      !isFounderDbQuery &&
       /(flyer|affiche|poster|logo|carte\s+de\s+visite|banni[eè]re|d[eé]pliant|canva|miniature|catalogue|menu\s+restaurant)/i.test(normalizedPrompt);
 
     const isImageEditRequest =
@@ -786,6 +805,8 @@ export default function App() {
       !isDirectVideoRequest &&
       !hasImageAttachment &&
       !isCreatorPhotoQuery &&
+      !isFounderDbQuery &&
+      !isOpportunityOrLeadPrompt &&
       !isQuestionAboutMedia &&
       !isCanvaDesignRequest &&
       !isDocumentRequest && (
@@ -797,6 +818,19 @@ export default function App() {
       );
 
     // Enforce daily quota limits for Free / Plus tiers before triggering generation
+    if (isJobSearchChatPrompt) {
+      const jobQuota = checkQuotaExceeded(effectivePlan, 'jobSearch', user?.uid);
+      if (!jobQuota.allowed) {
+        setError(
+          settings.language === 'en'
+            ? `Daily free job search limit reached (${jobQuota.used}/${jobQuota.limit}). Unlimited job & employer search is reserved for Plan Pro subscribers.`
+            : `Limite quotidienne atteinte (${jobQuota.used}/${jobQuota.limit} recherche d'emploi gratuite aujourd'hui). La recherche d'emploi illimitée est réservée aux abonnés Plan Pro.`
+        );
+        setRequestedUpgradePlan('pro');
+        return;
+      }
+    }
+
     if (isDirectImageRequest) {
       const imgQuota = checkQuotaExceeded(effectivePlan, 'image', user?.uid);
       if (!imgQuota.allowed) {
@@ -822,10 +856,13 @@ export default function App() {
       }
     }
 
-    const updatedUsage = incrementDailyUsage(
+    let updatedUsage = incrementDailyUsage(
       isDirectImageRequest ? 'image' : 'message',
       user?.uid
     );
+    if (isJobSearchChatPrompt) {
+      updatedUsage = incrementDailyUsage('jobSearch', user?.uid);
+    }
     setDailyUsage(updatedUsage);
 
     const assistantMessageId = generateId();
@@ -935,6 +972,20 @@ export default function App() {
           }, 220);
         }
 
+        let founderDbContext: string | undefined;
+        if (isFounderIdentity(user?.email)) {
+          try {
+            founderDbContext = await gatherFounderDatabaseContext(content, user?.email);
+          } catch {
+            founderDbContext = undefined;
+          }
+        }
+
+        // Learn from prompt if user introduces career details or product/zone, and build active career memory
+        extractAndMergeProfileFromPrompt(content, user?.uid, user?.email, user?.displayName);
+        const careerProfile = loadCareerProfile(user?.uid, user?.email, user?.displayName);
+        const careerProfileContext = buildCareerProfileContext(careerProfile) || undefined;
+
         let streamResult: { text: string; thoughts: string };
         try {
           streamResult = await callGeminiStream(
@@ -957,7 +1008,9 @@ export default function App() {
             },
             abortControllerRef.current?.signal,
             effectiveCustomInstructions,
-            workspaceContextText
+            workspaceContextText,
+            founderDbContext,
+            careerProfileContext
           );
         } finally {
           if (designProgressTimer !== null) {
@@ -1057,6 +1110,21 @@ export default function App() {
     abortControllerRef.current = new AbortController();
 
     try {
+      let founderDbContext: string | undefined;
+      if (isFounderIdentity(user?.email)) {
+        try {
+          const lastUserPrompt = [...activeChat.messages].reverse().find((m) => m.role === 'user')?.content || '';
+          founderDbContext = await gatherFounderDatabaseContext(lastUserPrompt, user?.email);
+        } catch {
+          founderDbContext = undefined;
+        }
+      }
+
+      const careerProfileContext =
+        buildCareerProfileContext(
+          loadCareerProfile(user?.uid, user?.email, user?.displayName)
+        ) || undefined;
+
       const streamResult = await callGeminiStream(
         activeChat.messages,
         settings.selectedModel || 'gemini-4-hydrogen',
@@ -1082,7 +1150,10 @@ export default function App() {
           }
         },
         abortControllerRef.current?.signal,
-        settings.customInstructions
+        settings.customInstructions,
+        undefined,
+        founderDbContext,
+        careerProfileContext
       );
 
       const finalMessages = activeChat.messages.map((m, idx) => 
@@ -1411,6 +1482,7 @@ export default function App() {
         <Sidebar
           chats={currentChats}
           activeChatId={activeChatId}
+          activeView={activeView}
           language={settings.language}
           user={user}
           plan={settings.plan || 'free'}
@@ -1443,6 +1515,10 @@ export default function App() {
             setActiveView('chat');
             handleNewChat();
           }}
+          onOpenOpportunityStudio={() => {
+            setActiveView('radar');
+            if (window.innerWidth < 768) setIsSidebarOpen(false);
+          }}
           onLogin={() => setShowLoginPrompt(true)}
           onClose={() => setIsSidebarOpen(false)}
         />
@@ -1459,6 +1535,7 @@ export default function App() {
           userUid={user?.uid}
           isLoggedIn={!!user}
           dailyUsage={dailyUsage}
+          onDailyUsageChange={setDailyUsage}
           paymentBanner={paymentBanner}
           onDismissPaymentBanner={() => setPaymentBanner(null)}
           onPlanActivated={applyVerifiedSasPayProof}
@@ -1471,7 +1548,7 @@ export default function App() {
           isSidebarOpen={isSidebarOpen}
           isLoading={isLoading}
           error={error}
-          activeView={user ? activeView : 'chat'}
+          activeView={activeView === 'settings' && !user ? 'chat' : activeView}
           onViewChange={(view) => {
             if (view === 'settings' && !user) {
               setShowLoginPrompt(true);

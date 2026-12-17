@@ -1,4 +1,5 @@
 import { Message } from "../types";
+import { auth } from "../firebase";
 
 export function formatFriendlyErrorMessage(rawError: unknown): string {
   let msg =
@@ -100,21 +101,35 @@ export async function callGeminiStream(
   onChunk: (text: string, thoughts?: string) => void,
   signal?: AbortSignal,
   customInstructions?: string,
-  workspaceContext?: string
+  workspaceContext?: string,
+  founderDatabaseContext?: string,
+  careerProfileContext?: string
 ): Promise<GeminiStreamResult> {
   // Keep last 16 conversation messages to keep payload lightweight, fast and consistent
   const recentMessages = messages.length > 16 ? messages.slice(-16) : messages;
+
+  let authToken: string | null = null;
+  try {
+    if (auth.currentUser) {
+      authToken = await auth.currentUser.getIdToken();
+    }
+  } catch {
+    authToken = null;
+  }
 
   const response = await fetch("/api/chat", {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
+      ...(authToken ? { Authorization: `Bearer ${authToken}` } : {}),
     },
     body: JSON.stringify({
       messages: recentMessages,
       model: modelName,
       customInstructions,
       ...(workspaceContext ? { workspaceContext } : {}),
+      ...(founderDatabaseContext ? { founderDatabaseContext } : {}),
+      ...(careerProfileContext ? { careerProfileContext } : {}),
     }),
     signal,
   });

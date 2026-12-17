@@ -9,7 +9,7 @@ import {
   Table as TableIcon, Volume2, Sparkle, BarChart3,
   Brain, Link2, CheckCircle2, Sliders, ExternalLink, Radio,
   Layers, Eye, EyeOff, RefreshCw, FileSpreadsheet, Mail, MessageSquare,
-  Crown, Zap, ShieldCheck, Star, CreditCard, Calendar, Maximize2, Minimize2
+  Crown, Zap, ShieldCheck, Star, CreditCard, Calendar, Maximize2, Minimize2, Briefcase
 } from 'lucide-react';
 import { Message, AppSettings, ModelProvider, Attachment, ConnectedApp, UserPlan, SubscriptionRequest, ActiveSubscriptionProof, ModerationStatus } from '../types';
 import { MessageItem } from './MessageItem';
@@ -30,6 +30,7 @@ import {
 import { doc, setDoc, deleteDoc, collection, onSnapshot } from 'firebase/firestore';
 import { SubscriptionRequestModal } from './SubscriptionRequestModal';
 import { FounderAdminDashboard, ProUserRecord, RegisteredUserRecord } from './FounderAdminDashboard';
+import { OpportunityRadarPage } from './OpportunityRadarPage';
 import { parseDocxArrayBuffer } from '../lib/documentUtils';
 
 interface ChatAreaProps {
@@ -41,6 +42,7 @@ interface ChatAreaProps {
   userUid?: string | null;
   isLoggedIn?: boolean;
   dailyUsage?: DailyUsage;
+  onDailyUsageChange?: (usage: DailyUsage) => void;
   paymentBanner?: string | null;
   onDismissPaymentBanner?: () => void;
   onPlanActivated?: (plan: 'plus' | 'pro' | 'ultra', proof: ActiveSubscriptionProof) => void;
@@ -53,8 +55,8 @@ interface ChatAreaProps {
   isSidebarOpen?: boolean;
   isLoading: boolean;
   error: string | null;
-  activeView: 'chat' | 'settings';
-  onViewChange: (view: 'chat' | 'settings') => void;
+  activeView: 'chat' | 'settings' | 'radar';
+  onViewChange: (view: 'chat' | 'settings' | 'radar') => void;
   onClearHistory: () => void;
   onStopGeneration?: () => void;
   onContinueGeneration?: () => void;
@@ -81,6 +83,7 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
   userUid,
   isLoggedIn,
   dailyUsage,
+  onDailyUsageChange,
   paymentBanner,
   onDismissPaymentBanner,
   onPlanActivated,
@@ -241,6 +244,43 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
   const tSettings = translations[settings.language].settings;
 
   const pendingRequestsCount = subscriptionRequests.filter((r) => r.status === 'pending').length;
+
+  useEffect(() => {
+    if (!isFounder) return;
+    const handleOpenDashboard = () => {
+      setShowAdminPage(true);
+    };
+    window.addEventListener('tchoumi-open-founder-dashboard', handleOpenDashboard);
+    return () => {
+      window.removeEventListener('tchoumi-open-founder-dashboard', handleOpenDashboard);
+    };
+  }, [isFounder]);
+
+  const onSendMessageRef = useRef(onSendMessage);
+  const onViewChangeRef = useRef(onViewChange);
+  useEffect(() => {
+    onSendMessageRef.current = onSendMessage;
+    onViewChangeRef.current = onViewChange;
+  }, [onSendMessage, onViewChange]);
+
+  useEffect(() => {
+    const handleOpenRadar = () => {
+      onViewChangeRef.current('radar');
+    };
+    const handleInjectPrompt = (e: Event) => {
+      const prompt = (e as CustomEvent<{ prompt?: string }>)?.detail?.prompt;
+      if (typeof prompt === 'string' && prompt.trim()) {
+        onViewChangeRef.current('chat');
+        onSendMessageRef.current(prompt.trim());
+      }
+    };
+    window.addEventListener('tchoumi-open-opportunity-studio', handleOpenRadar);
+    window.addEventListener('tchoumi-inject-prompt', handleInjectPrompt);
+    return () => {
+      window.removeEventListener('tchoumi-open-opportunity-studio', handleOpenRadar);
+      window.removeEventListener('tchoumi-inject-prompt', handleInjectPrompt);
+    };
+  }, []);
 
   // Listen to Pro users, registered users, and subscription requests collections if Founder
   useEffect(() => {
@@ -2390,6 +2430,20 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
             </div>
           </div>
         </div>
+      ) : activeView === 'radar' ? (
+        <OpportunityRadarPage
+          onBackToChat={() => onViewChange('chat')}
+          userUid={userUid}
+          userEmail={userEmail}
+          userDisplayName={userDisplayName}
+          plan={effectivePlan}
+          onRequestUpgradePlan={(targetPlan) => openUpgradeModalForPlan(targetPlan)}
+          onDailyUsageChange={onDailyUsageChange}
+          onSendPromptToChat={(prompt) => {
+            onViewChange('chat');
+            onSendMessage(prompt);
+          }}
+        />
       ) : (
         <>
           {/* Bannière de modération utilisateur (avertissement ou suspension) */}
@@ -2491,9 +2545,39 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
               )}
             </div>
 
+            {/* Tchoumi Radar Cameroun Quick-Launch Bar */}
+            <div className="mt-5 w-full max-w-2xl">
+              <button
+                type="button"
+                onClick={() => onViewChange('radar')}
+                className="w-full p-3.5 rounded-2xl bg-[#131722] hover:bg-[#192030] border border-emerald-500/25 hover:border-emerald-400/45 transition-all flex items-center justify-between gap-3 text-left cursor-pointer group"
+              >
+                <div className="flex items-center gap-3 min-w-0">
+                  <div className="w-9 h-9 rounded-xl bg-emerald-500/15 border border-emerald-500/25 flex items-center justify-center text-emerald-300 shrink-0">
+                    <Briefcase size={17} />
+                  </div>
+                  <div className="min-w-0">
+                    <div className="text-xs sm:text-sm font-semibold text-white truncate">
+                      {settings.language === 'en'
+                        ? 'Jobs, Employer Profiles & Client Radar (Cameroon)'
+                        : 'Radar Emplois, Profils Employeurs & Clients (Cameroun)'}
+                    </div>
+                    <div className="text-[11px] text-gray-400 truncate">
+                      {settings.language === 'en'
+                        ? 'Find real jobs matching your profile or locate buyers by zone on social networks'
+                        : 'Offres réelles avec profils employeurs ou acheteurs intéressés par zone sur les réseaux'}
+                    </div>
+                  </div>
+                </div>
+                <span className="px-3 py-1.5 rounded-full bg-emerald-600 group-hover:bg-emerald-500 text-white text-xs font-semibold shrink-0 transition-colors whitespace-nowrap">
+                  {settings.language === 'en' ? 'Open Radar' : 'Ouvrir Radar'}
+                </span>
+              </button>
+            </div>
+
             {/* Google Workspace Quick-Info Bar when logged in and not yet connected */}
             {isLoggedIn && !workspaceConnected && onOpenWorkspacePromo && (
-              <div className="mt-5 w-full max-w-2xl">
+              <div className="mt-3 w-full max-w-2xl">
                 <button
                   type="button"
                   onClick={onOpenWorkspacePromo}

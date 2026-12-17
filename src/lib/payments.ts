@@ -52,6 +52,7 @@ export async function createChariowCheckout(params: {
   plan: "plus" | "pro" | "ultra";
   fullName: string;
   phone: string;
+  countryCode?: string;
 }): Promise<{
   immediateCompleted?: boolean;
   checkoutUrl?: string;
@@ -80,7 +81,7 @@ export async function createChariowCheckout(params: {
   const data = await resp.json().catch(() => ({}));
   if (!resp.ok) {
     throw new Error(
-      String(data?.error || "Impossible d'initialiser la session de paiement Chariow.")
+      String(data?.error || "Impossible d'initialiser la session de paiement en ligne.")
     );
   }
   return data;
@@ -108,7 +109,7 @@ export async function verifyChariowCheckout(
 
   const data = await resp.json().catch(() => ({}));
   if (!resp.ok) {
-    throw new Error(String(data?.error || "Impossible de vérifier le paiement Chariow."));
+    throw new Error(String(data?.error || "Impossible de vérifier le paiement en ligne."));
   }
   return data;
 }
@@ -190,6 +191,7 @@ export interface DailyUsage {
   messagesCount: number;
   imagesCount: number;
   voiceCount: number;
+  jobSearchCount: number;
 }
 
 function getTodayKey(): string {
@@ -213,17 +215,18 @@ export function getDailyUsage(uid?: string | null): DailyUsage {
           messagesCount: Number(parsed.messagesCount) || 0,
           imagesCount: Number(parsed.imagesCount) || 0,
           voiceCount: Number(parsed.voiceCount) || 0,
+          jobSearchCount: Number(parsed.jobSearchCount) || 0,
         };
       }
     }
   } catch {
     // ignore
   }
-  return { date: today, messagesCount: 0, imagesCount: 0, voiceCount: 0 };
+  return { date: today, messagesCount: 0, imagesCount: 0, voiceCount: 0, jobSearchCount: 0 };
 }
 
 export function incrementDailyUsage(
-  kind: "message" | "image" | "voice",
+  kind: "message" | "image" | "voice" | "jobSearch",
   uid?: string | null
 ): DailyUsage {
   const current = getDailyUsage(uid);
@@ -232,6 +235,7 @@ export function incrementDailyUsage(
     messagesCount: current.messagesCount + (kind === "message" ? 1 : 0),
     imagesCount: current.imagesCount + (kind === "image" ? 1 : 0),
     voiceCount: current.voiceCount + (kind === "voice" ? 1 : 0),
+    jobSearchCount: current.jobSearchCount + (kind === "jobSearch" ? 1 : 0),
   };
   try {
     localStorage.setItem(`${DAILY_USAGE_PREFIX}${uid || "guest"}`, JSON.stringify(next));
@@ -243,7 +247,7 @@ export function incrementDailyUsage(
 
 export function checkQuotaExceeded(
   plan: UserPlan,
-  kind: "message" | "image" | "voice",
+  kind: "message" | "image" | "voice" | "jobSearch",
   uid?: string | null
 ): { allowed: boolean; used: number; limit: number | null } {
   const limits = PLAN_LIMITS[plan] || PLAN_LIMITS.free;
@@ -262,6 +266,14 @@ export function checkQuotaExceeded(
     return {
       allowed: limit === null || usage.imagesCount < limit,
       used: usage.imagesCount,
+      limit,
+    };
+  }
+  if (kind === "jobSearch") {
+    const limit = limits.dailyJobSearches;
+    return {
+      allowed: limit === null || usage.jobSearchCount < limit,
+      used: usage.jobSearchCount,
       limit,
     };
   }

@@ -31,6 +31,10 @@ import {
 } from '../lib/documentUtils';
 import { MediaGenerationLoader } from './MediaGenerationLoader';
 import { TchoumiLogo } from './TchoumiLogo';
+import { FounderActionCard } from './FounderActionCard';
+import type { FounderActionPayload } from '../lib/founderDbAssistant';
+import { OpportunityRadarCard } from './OpportunityRadarCard';
+import { tryParseOpportunitiesJson } from '../lib/careerRadar';
 
 interface MessageItemProps {
   message: Message;
@@ -1097,6 +1101,47 @@ export const MessageItem: React.FC<MessageItemProps> = ({
                           return <DocumentStudioCard payload={parsed} />;
                         }
                         return renderStreamingCard('Document en cours de finalisation — cliquez sur Réessayer si incomplet.');
+                      }
+
+                      if (
+                        isBlock &&
+                        (lang === 'founder-action' || lang === 'founder_action')
+                      ) {
+                        if (isStreaming) {
+                          return renderStreamingCard('Préparation de la commande Fondateur sur Firestore...');
+                        }
+                        try {
+                          const parsed: FounderActionPayload = JSON.parse(codeString.trim());
+                          if (parsed && (Array.isArray(parsed.actions) || typeof parsed.type === 'string')) {
+                            return (
+                              <FounderActionCard
+                                payload={parsed}
+                                messageId={message.id}
+                                messageTimestamp={message.timestamp}
+                              />
+                            );
+                          }
+                        } catch {
+                          // Fall through to code block if malformed
+                        }
+                      }
+
+                      if (
+                        isBlock &&
+                        (lang === 'opportunities' ||
+                          lang === 'opportunity' ||
+                          lang === 'jobs' ||
+                          lang === 'leads')
+                      ) {
+                        if (isStreaming) {
+                          return renderStreamingCard(
+                            'Recherche en direct des offres, employeurs et opportunités au Cameroun...'
+                          );
+                        }
+                        const parsedOpps = tryParseOpportunitiesJson(codeString);
+                        if (parsedOpps && parsedOpps.items.length > 0) {
+                          return <OpportunityRadarCard payload={parsedOpps} />;
+                        }
                       }
 
                       if (isBlock && (lang === 'chart' || lang === 'recharts' || lang === 'json' || className?.includes('chart'))) {

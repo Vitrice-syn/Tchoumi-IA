@@ -39,6 +39,7 @@ export interface PlanQuotaLimits {
   dailyMessages: number | null;
   dailyImages: number | null;
   dailyVoiceSessions: number | null;
+  dailyJobSearches: number | null;
   videoIncluded: boolean;
 }
 
@@ -47,24 +48,28 @@ export const PLAN_LIMITS: Record<UserPlan, PlanQuotaLimits> = {
     dailyMessages: null,
     dailyImages: 8,
     dailyVoiceSessions: 1,
+    dailyJobSearches: 1,
     videoIncluded: false,
   },
   plus: {
     dailyMessages: null,
     dailyImages: 15,
     dailyVoiceSessions: null,
+    dailyJobSearches: 1,
     videoIncluded: false,
   },
   pro: {
     dailyMessages: null,
     dailyImages: null,
     dailyVoiceSessions: null,
+    dailyJobSearches: null,
     videoIncluded: true,
   },
   ultra: {
     dailyMessages: null,
     dailyImages: null,
     dailyVoiceSessions: null,
+    dailyJobSearches: null,
     videoIncluded: true,
   },
 };
@@ -234,16 +239,16 @@ export const TCHOUMI_PLANS: SubscriptionPlanDef[] = [
       fr: [
         'Messages IA illimités (Tchoumi Spark & Pulse)',
         '8 créations d’images IA / jour',
+        '1 recherche d’emploi & employeurs / jour',
         '1 session Tchoumi Voice / jour',
-        'Analyse de documents & code standard',
-        'Génération de vidéo & modèles experts verrouillés',
+        'Génération de vidéo & recherche emploi illimitée réservées au Pro',
       ],
       en: [
         'Unlimited AI messages (Tchoumi Spark & Pulse)',
         '8 AI image generations / day',
+        '1 job & employer search / day',
         '1 Tchoumi Voice session / day',
-        'Standard document & code analysis',
-        'AI video & expert models locked',
+        'AI video & unlimited job search reserved for Pro',
       ],
     },
   },
@@ -274,16 +279,16 @@ export const TCHOUMI_PLANS: SubscriptionPlanDef[] = [
       fr: [
         'Messages IA illimités + Tchoumi Voice illimité',
         '15 images HD / jour (priorité rapide)',
+        '1 recherche d’emploi / jour (illimitée en Plan Pro)',
         'Débloque Tchoumi Fable & Tchoumi Nova',
-        'Raisonnement mathématique & DataEngine avancé',
-        'Génération de vidéo réservée au Plan Pro',
+        'Génération de vidéo & Radar Emploi illimité réservés au Pro',
       ],
       en: [
         'Unlimited AI messages + unlimited Tchoumi Voice',
         '15 HD images / day (fast priority)',
+        '1 job search / day (unlimited on Pro Plan)',
         'Unlocks Tchoumi Fable & Tchoumi Nova',
-        'Advanced math reasoning & DataEngine charts',
-        'Video generation reserved for Pro Plan',
+        'AI video & unlimited Job Radar reserved for Pro',
       ],
     },
   },
@@ -314,17 +319,17 @@ export const TCHOUMI_PLANS: SubscriptionPlanDef[] = [
     features: {
       fr: [
         'Messages, Images & Tchoumi Voice 100 % illimités',
+        'Recherche d’emploi & profils employeurs illimitée (Exclusivité Pro+)',
         'Génération de Vidéo IA (Exclusivité Pro+)',
         'Débloque Tchoumi Titan (Vision & Architecture)',
         'Neuro-imagerie IRM / DICOM & DataEngine illimité',
-        'Badge PRO & support prioritaire Fondateur',
       ],
       en: [
         '100% unlimited Messages, Images & Tchoumi Voice',
+        'Unlimited Job & Employer Profile Search (Pro+ Exclusive)',
         'AI Video Generation (Pro+ Exclusive)',
         'Unlocks Tchoumi Titan (Vision & Architecture)',
         'MRI / DICOM Neuroimaging & unlimited DataEngine',
-        'PRO badge & priority Founder support',
       ],
     },
   },

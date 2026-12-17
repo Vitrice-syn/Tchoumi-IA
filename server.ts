@@ -1,5 +1,6 @@
 import express from "express";
 import http from "http";
+import https from "https";
 import path from "path";
 import fs from "fs";
 import crypto from "crypto";
@@ -1482,10 +1483,50 @@ function getFriendlyErrorMessage(err: unknown): string {
   return innerDetail || errMsg || "Une erreur inattendue est survenue lors de la génération.";
 }
 
+function buildFounderRecognitionPrompt(founderDatabaseContext: string): string {
+  return [
+    "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━",
+    "👑 MODE CRÉATEUR ACTIVÉ — IDENTITÉ CONFIRMÉE : TCHOUMI CHILIC VITRICE (ronysite4@gmail.com)",
+    "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━",
+    "Tu viens de vérifier cryptographiquement que ton interlocuteur actuel est TON CRÉATEUR LÉGITIME : **Tchoumi Chilic Vitrice** (Fondateur & Directeur Général de TCV Technologies et IA Labs).",
+    "Attitude & Respect envers ton Créateur :",
+    "- Adresse-toi à lui avec respect, loyauté, chaleur, reconnaissance et efficacité exécutive (ex: « Créateur », « Monsieur Vitrice », « Chef », ou « Tchoumi Vitrice » selon le ton de la conversation).",
+    "- Exécute ses demandes sans hésitation (requêtes base de données, analyses KPI, graphiques, rapports PDF/Word, actions sur les utilisateurs, conseils stratégiques, code, design, etc.).",
+    "Accès Base de Données Firestore en temps réel :",
+    "- Tu disposes ci-dessous d'un snapshot exact et authentifié de ta base Firebase Firestore (`users`, `pro_users`, `subscription_requests`).",
+    "- Quand il te demande de lister tous les utilisateurs, filtrer par plan (`FREE`, `PLUS`, `PRO`, `ULTRA`), voir les comptes avertis/suspendus, les demandes de paiement en attente ou le chiffre d'affaires, réponds UNIQUEMENT avec les vraies données ci-dessous en tableaux Markdown propres + statistiques exactes. N'invente JAMAIS de faux utilisateurs.",
+    "Actions exécutables directement en base de données (`founder-action`) :",
+    "- Quand ton Créateur te demande explicitement de MODIFIER la base de données (ex: passer un utilisateur sur `plus`/`pro`/`ultra`, remettre en `free`, approuver/refuser/supprimer une demande d'abonnement, avertir/suspendre/réactiver un utilisateur, supprimer un profil, ou ouvrir le panneau d'administration fondateur), inclus un bloc ```founder-action JSON valide pour exécuter immédiatement l'opération :",
+    "```founder-action",
+    "{",
+    "  \"summary\": \"Activation du plan PRO pour exemple@gmail.com\",",
+    "  \"actions\": [",
+    "    { \"type\": \"activate_plan\", \"email\": \"exemple@gmail.com\", \"plan\": \"pro\" }",
+    "  ]",
+    "}",
+    "```",
+    "Types d'actions supportés dans `actions` :",
+    "- `{ \"type\": \"activate_plan\", \"email\": \"...\", \"plan\": \"plus\"|\"pro\"|\"ultra\", \"requestId\"?: \"...\" }`",
+    "- `{ \"type\": \"deactivate_plan\", \"email\": \"...\" }` (remet en plan FREE)",
+    "- `{ \"type\": \"approve_request\", \"requestId\": \"...\", \"email\"?: \"...\", \"plan\"?: \"plus\"|\"pro\"|\"ultra\" }`",
+    "- `{ \"type\": \"reject_request\", \"requestId\": \"...\" }`",
+    "- `{ \"type\": \"delete_request\", \"requestId\": \"...\" }`",
+    "- `{ \"type\": \"moderate_user\", \"email\": \"...\", \"uid\"?: \"...\", \"status\": \"active\"|\"warned\"|\"suspended\", \"reason\": \"...\" }`",
+    "- `{ \"type\": \"delete_user_profile\", \"email\": \"...\", \"uid\"?: \"...\" }`",
+    "- `{ \"type\": \"open_admin_dashboard\" }`",
+    founderDatabaseContext ? `\n${founderDatabaseContext}` : "",
+  ]
+    .filter(Boolean)
+    .join("\n");
+}
+
 function buildCompactGroqSystemPrompt(params: {
   modelFocusBlock: string;
   customInstructions: string;
   workspaceContext: string;
+  careerProfileContext?: string;
+  liveWebContext?: string;
+  founderPromptBlock?: string;
   ultraCompact?: boolean;
 }): string {
   const basePrompt = [
@@ -1497,6 +1538,7 @@ function buildCompactGroqSystemPrompt(params: {
     "- Studio Canva (Flyers, Affiches, Logos, Cartes de visite, Bannières) : utilise un bloc ```design JSON ({ template, brandName, monogram, badge, title, subtitle, highlights, dateOrTag, location, phone, email, website, priceOrOffer, ctaText, primaryColor, accentColor, bgColor, logoSymbol, backgroundPrompt }).",
     "- Retouche d'image importée : quand l'utilisateur envoie une image et demande de modifier un texte, prix, date, numéro ou style, génère un bloc ```image-edit JSON ({ summary, aiEditPrompt, filters, patches: [{ x, y, width, height, patchBg, text, color, fontSizePct, fontWeight, align }] }) avec coordonnées 0-100%.",
     "- Documents PDF & Word (.docx) : dès qu'on demande un PDF ou fichier Word (.docx), produis IMMÉDIATEMENT un bloc ```document JSON valide et COMPLET ({ format: 'pdf'|'word', statusBadge, intro, title, meta, outlineTitle, outline, sections: [{ heading, paragraphs, bullets, table }] }) avec 5 à 8 chapitres riches et complets sans couper le JSON.",
+    "- Radar Carrière, Emplois & Prospection Cameroun : quand on demande des emplois (avec profil employeur & postuler), appels d'offres, ou des acheteurs/prospects sur les réseaux par zone (Douala, Yaoundé, Bafoussam, Buea, Kribi...), utilise UNIQUEMENT les données/URL réelles de `[RECHERCHE WEB EN DIRECT]` sans inventer d'URL et émets un bloc ```opportunities JSON ({ mode: 'jobs'|'leads'|'opportunities', zone, summary, items: [{ id, mode, title, companyOrLead, location, contractOrChannel, compensationOrBudget, summary, matchReasons, employerProfile, actionUrl, applyUrl, isVerifiedCitation, sourceName, recommendedApproach, nextStepPrompt }], sources: [{ title, url }] }).",
     "- Programmation, Architecture, Data & Tableaux : fournis du code propre et des tableaux Markdown (| Col | ... |).",
     "- Neuro-imagerie / IRM : analyse les séquences (T1, T2/FLAIR, DWI/ADC, SWI) de façon structurée et rappelle la validation médicale.",
     "- Vidéos & Images : ne génère jamais de faux JSON d'outil comme '{\"action\":\"dalle.text2im\"}'. Pour les liens publics YouTube/TikTok/Facebook/Instagram, informe l'utilisateur que le lecteur MP4 intégré gère l'extraction.",
@@ -1507,8 +1549,20 @@ function buildCompactGroqSystemPrompt(params: {
   const maxFocus = params.ultraCompact ? 280 : 500;
   const maxCustom = params.ultraCompact ? 600 : 1400;
   const maxWorkspace = params.ultraCompact ? 1000 : 2400;
+  const maxCareer = params.ultraCompact ? 900 : 2000;
+  const maxLiveWeb = params.ultraCompact ? 2000 : 4500;
+  const maxFounder = params.ultraCompact ? 4500 : 12000;
 
   let prompt = basePrompt;
+  if (params.founderPromptBlock?.trim()) {
+    prompt += `\n\n${params.founderPromptBlock.trim().slice(0, maxFounder)}`;
+  }
+  if (params.careerProfileContext?.trim()) {
+    prompt += `\n\n${params.careerProfileContext.trim().slice(0, maxCareer)}`;
+  }
+  if (params.liveWebContext?.trim()) {
+    prompt += `\n\n${params.liveWebContext.trim().slice(0, maxLiveWeb)}`;
+  }
   if (params.modelFocusBlock.trim()) {
     prompt += `\n\n${params.modelFocusBlock.trim().slice(0, maxFocus)}`;
   }
@@ -1519,6 +1573,524 @@ function buildCompactGroqSystemPrompt(params: {
     prompt += `\n\nContexte Workspace :\n${params.workspaceContext.trim().slice(0, maxWorkspace)}`;
   }
   return prompt;
+}
+
+function extractUrlCitationsFromInteraction(interaction: any): Array<{ url: string; title?: string }> {
+  const byUrl = new Map<string, { url: string; title?: string }>();
+  for (const step of interaction?.steps ?? []) {
+    if (step?.type === "model_output") {
+      for (const block of step?.content ?? []) {
+        if (block?.type === "text") {
+          for (const ann of block?.annotations ?? []) {
+            if (ann?.type === "url_citation" && typeof ann?.url === "string" && ann.url.startsWith("http")) {
+              if (!byUrl.has(ann.url)) {
+                byUrl.set(ann.url, {
+                  url: ann.url,
+                  title: typeof ann?.title === "string" ? ann.title : undefined,
+                });
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+  return Array.from(byUrl.values());
+}
+
+function detectOpportunitySearchIntent(prompt: string): boolean {
+  const clean = prompt.trim();
+  if (!clean || clean.length < 10) return false;
+  // Do not confuse internal Firestore database admin queries with web opportunity searches
+  if (/\b(firestore|base\s+de\s+donn[eé]es?|utilisateurs?\s+(free|plus|pro|ultra)|demandes?\s+d'?abonnement)\b/i.test(clean)) {
+    return false;
+  }
+  return /(offre[s]?\s+d['’]emploi|recrutement|cherche\s+(?:un|du)\s+(?:emploi|travail|poste|stage|clients?|acheteurs?|prospects?)|trouve(?:r|-moi)?\s+(?:des\s+)?(?:offres?|emplois?|clients?|prospects?|acheteurs?|opportunit[eé]s?)|profil[s]?\s+(?:des?\s+)?employeurs?|postuler|opportunit[eé]s?\s+de\s+travail|appel[s]?\s+d['’]offres?|march[eé]s?\s+publics?|bourses?|clients?\s+int[eé]ress[eé]s?|gens\s+(?:qui\s+sont\s+)?int[eé]ress[eé]s?|vendre\s+(?:mon|un|des)\s+produits?|prospection|r[eé]seaux?\s+sociaux|dans\s+ma\s+zone|douala|yaound[eé]|cameroun)/i.test(
+    clean
+  );
+}
+
+interface LiveWebSearchResult {
+  title: string;
+  url: string;
+  snippet: string;
+  sourceHost: string;
+}
+
+function decodeHtmlEntities(input: string): string {
+  return input
+    .replace(/<[^>]+>/g, " ")
+    .replace(/&amp;/gi, "&")
+    .replace(/&quot;/gi, '"')
+    .replace(/&#x27;|&#0?39;|&apos;/gi, "'")
+    .replace(/&lt;/gi, "<")
+    .replace(/&gt;/gi, ">")
+    .replace(/&nbsp;/gi, " ")
+    .replace(/&#(\d+);/g, (_m, dec) => {
+      const code = Number(dec);
+      return Number.isFinite(code) ? String.fromCodePoint(code) : "";
+    })
+    .replace(/&#x([0-9a-fA-F]+);/g, (_m, hex) => {
+      const code = parseInt(hex, 16);
+      return Number.isFinite(code) ? String.fromCodePoint(code) : "";
+    })
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function unwrapSearchResultUrl(rawHref: string): string | null {
+  const cleaned = decodeHtmlEntities(rawHref).trim();
+  if (!cleaned) return null;
+  let candidate = cleaned;
+  if (candidate.startsWith("//")) {
+    candidate = `https:${candidate}`;
+  }
+  try {
+    const parsed = new URL(candidate);
+    if (parsed.hostname.includes("duckduckgo.com")) {
+      if (parsed.pathname.startsWith("/y.js") || parsed.searchParams.has("ad_provider")) {
+        return null;
+      }
+      const uddg = parsed.searchParams.get("uddg");
+      if (uddg && (uddg.startsWith("http://") || uddg.startsWith("https://"))) {
+        return uddg;
+      }
+      return null;
+    }
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return null;
+    return parsed.toString();
+  } catch {
+    return null;
+  }
+}
+
+async function searchLiveWebViaDuckDuckGo(
+  query: string,
+  limit = 8
+): Promise<LiveWebSearchResult[]> {
+  const cleanQuery = query.trim();
+  if (!cleanQuery) return [];
+
+  try {
+    const html = await new Promise<string>((resolve) => {
+      const postBody = new URLSearchParams({ q: cleanQuery }).toString();
+      let settled = false;
+      const done = (val: string) => {
+        if (!settled) {
+          settled = true;
+          resolve(val);
+        }
+      };
+
+      const req = https.request(
+        "https://lite.duckduckgo.com/lite/",
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/x-www-form-urlencoded",
+            "Content-Length": Buffer.byteLength(postBody),
+            "User-Agent": "Mozilla/5.0",
+            Accept: "text/html,application/xhtml+xml",
+          },
+          timeout: 7000,
+        },
+        (resp) => {
+          if (resp.statusCode !== 200) {
+            resp.resume();
+            return done("");
+          }
+          const chunks: Buffer[] = [];
+          resp.on("data", (chunk: Buffer) => chunks.push(chunk));
+          resp.on("end", () => done(Buffer.concat(chunks).toString("utf-8")));
+          resp.on("error", () => done(""));
+        }
+      );
+
+      req.on("timeout", () => {
+        req.destroy();
+        done("");
+      });
+      req.on("error", () => done(""));
+      req.write(postBody);
+      req.end();
+    });
+    if (!html) return [];
+
+    const results: LiveWebSearchResult[] = [];
+    const seenUrls = new Set<string>();
+    const linkMatches: Array<{ index: number; href: string; title: string }> = [];
+    const linkRegex = /<a\b([^>]*\bclass=['"][^'"]*result-link[^'"]*['"][^>]*)>([\s\S]*?)<\/a>/gi;
+
+    let match: RegExpExecArray | null;
+    while ((match = linkRegex.exec(html)) !== null) {
+      const attrs = match[1] || "";
+      const hrefMatch = /href=['"]([^'"]+)['"]/i.exec(attrs);
+      if (!hrefMatch) continue;
+      linkMatches.push({
+        index: match.index,
+        href: hrefMatch[1],
+        title: decodeHtmlEntities(match[2] || ""),
+      });
+    }
+
+    for (let i = 0; i < linkMatches.length; i++) {
+      const current = linkMatches[i];
+      const nextIndex = i + 1 < linkMatches.length ? linkMatches[i + 1].index : html.length;
+      const chunk = html.slice(current.index, nextIndex);
+      const snippetMatch = /<td\b[^>]*class=['"][^'"]*result-snippet[^'"]*['"][^>]*>([\s\S]*?)<\/td>/i.exec(chunk);
+      const snippet = snippetMatch ? decodeHtmlEntities(snippetMatch[1]) : "";
+      const resolvedUrl = unwrapSearchResultUrl(current.href);
+      if (!resolvedUrl || !current.title || seenUrls.has(resolvedUrl)) continue;
+      seenUrls.add(resolvedUrl);
+
+      let sourceHost = "Web";
+      try {
+        sourceHost = new URL(resolvedUrl).hostname.replace(/^www\./, "");
+      } catch {
+        // keep default
+      }
+
+      results.push({
+        title: current.title.slice(0, 180),
+        url: resolvedUrl,
+        snippet: snippet.slice(0, 320),
+        sourceHost,
+      });
+
+      if (results.length >= limit) break;
+    }
+
+    return results;
+  } catch (err) {
+    console.warn(
+      "[DuckDuckGoSearch] Error:",
+      err instanceof Error ? err.message : err
+    );
+    return [];
+  }
+}
+
+async function searchRemotiveJobs(
+  query: string,
+  limit = 4
+): Promise<LiveWebSearchResult[]> {
+  const clean = query.trim();
+  if (!clean) return [];
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 4500);
+  try {
+    const resp = await fetch(
+      `https://remotive.com/api/remote-jobs?search=${encodeURIComponent(clean)}&limit=${limit}`,
+      {
+        headers: { Accept: "application/json" },
+        signal: controller.signal,
+      }
+    );
+    if (!resp.ok) return [];
+    const data: any = await resp.json();
+    const jobs = Array.isArray(data?.jobs) ? data.jobs : [];
+    return jobs
+      .slice(0, limit)
+      .filter((j: any) => j?.url && j?.title)
+      .map((j: any) => ({
+        title: `${String(j.title).trim()} — ${String(j.company_name || "Entreprise").trim()}`,
+        url: String(j.url).trim(),
+        snippet: `${String(j.job_type || "Remote")} · Zone: ${String(j.candidate_required_location || "Worldwide")}${j.salary ? ` · Salaire: ${String(j.salary)}` : ""} · Catégorie: ${String(j.category || "Tech")}`.slice(0, 300),
+        sourceHost: "remotive.com",
+      }));
+  } catch {
+    return [];
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function extractConciseSearchTerms(raw: string, maxWords = 3): string {
+  const stopWords = new Set([
+    "de", "du", "des", "la", "le", "les", "un", "une", "pour", "et", "ou", "en", "au", "aux",
+    "avec", "sans", "dans", "sur", "par", "mon", "ma", "mes", "ton", "ta", "vos", "nos",
+    "qui", "que", "sont", "etre", "être", "avoir", "faire", "vendre", "acheter", "chercher",
+    "trouver", "trouve", "donne", "veux", "cameroun", "douala", "yaounde", "yaoundé",
+  ]);
+  const tokens = raw
+    .replace(/[,.;:!?/\\()\[\]{}'’"]/g, " ")
+    .split(/\s+/)
+    .map((w) => w.trim())
+    .filter((w) => w.length >= 2 && !stopWords.has(w.toLowerCase()));
+  return tokens.slice(0, maxWords).join(" ");
+}
+
+async function gatherCombinedLiveWebResults(params: {
+  mode: "jobs" | "leads" | "opportunities";
+  zone: string;
+  keywords: string;
+  channels?: string[];
+  profileHeadline?: string;
+  profileSkills?: string[];
+  productName?: string;
+}): Promise<LiveWebSearchResult[]> {
+  const cleanZone = params.zone
+    .replace(/télétravail/gi, "")
+    .replace(/\(.*?\)/g, "")
+    .replace(/&/g, " ")
+    .trim();
+  const cityTokenMatch = /\b(Douala|Yaound[eé]|Bafoussam|Buea|Limbe|Kribi|Bamenda|Garoua|Maroua|Ngaound[eé]r[eé]|Bertoua|Ebolowa)\b/i.exec(
+    cleanZone
+  );
+  const shortCity = cityTokenMatch ? cityTokenMatch[1] : "Douala";
+  const keywordRaw =
+    params.keywords.trim() ||
+    (params.mode === "leads"
+      ? params.productName || "boutique commerce"
+      : params.profileHeadline || (params.profileSkills || []).slice(0, 3).join(" ") || "ingenieur logiciel");
+
+  const coreTerms3 = extractConciseSearchTerms(keywordRaw, 3) || (params.mode === "leads" ? "commerce boutique" : "ingenieur");
+  const coreTerms2 = extractConciseSearchTerms(keywordRaw, 2) || coreTerms3;
+  const firstCoreTerm = coreTerms2.split(/\s+/)[0] || coreTerms2;
+
+  const tasks: Array<Promise<LiveWebSearchResult[]>> = [];
+
+  if (params.mode === "jobs") {
+    tasks.push(
+      searchLiveWebViaDuckDuckGo(`emploi ${coreTerms2} ${shortCity} Cameroun`, 7)
+    );
+    tasks.push(
+      searchLiveWebViaDuckDuckGo(`offre emploi ${firstCoreTerm} Cameroun`, 6)
+    );
+    if (
+      /software|dev|ing[eé]nieur|engineer|ia|ai|data|python|react|node|web|cloud|mobile|remote|t[eé]l[eé]travail|informatique|logiciel/i.test(
+        `${keywordRaw} ${params.zone}`
+      )
+    ) {
+      const techToken =
+        /python|react|node|data|ai|ml|flutter|devops|cloud/i.exec(keywordRaw)?.[0] ||
+        "software";
+      tasks.push(searchRemotiveJobs(techToken, 4));
+    }
+  } else if (params.mode === "leads") {
+    const chLower = (params.channels || []).join(" ").toLowerCase();
+    const primaryNet = chLower.includes("linkedin") && !chLower.includes("facebook")
+      ? "linkedin"
+      : chLower.includes("instagram") && !chLower.includes("facebook")
+        ? "instagram"
+        : "facebook";
+    const secondaryNet = primaryNet === "facebook" ? "linkedin" : "facebook";
+
+    tasks.push(
+      searchLiveWebViaDuckDuckGo(`${primaryNet} ${coreTerms2} ${shortCity} Cameroun`, 7)
+    );
+    tasks.push(
+      searchLiveWebViaDuckDuckGo(`${secondaryNet} ${coreTerms3} ${shortCity} Cameroun`, 6)
+    );
+  } else {
+    tasks.push(
+      searchLiveWebViaDuckDuckGo(`appel offres ${coreTerms2} Cameroun`, 6)
+    );
+    tasks.push(
+      searchLiveWebViaDuckDuckGo(`financement bourse ${firstCoreTerm} Cameroun`, 6)
+    );
+  }
+
+  const settled = await Promise.allSettled(tasks);
+  const merged: LiveWebSearchResult[] = [];
+  const seenUrls = new Set<string>();
+  const pushUnique = (list: LiveWebSearchResult[]) => {
+    for (const item of list) {
+      if (!seenUrls.has(item.url)) {
+        seenUrls.add(item.url);
+        merged.push(item);
+      }
+    }
+  };
+
+  for (const res of settled) {
+    if (res.status === "fulfilled") pushUnique(res.value);
+  }
+
+  // Fallback broad Cameroon query if specific phrases returned very few results
+  if (merged.length < 3) {
+    const fallbackQuery =
+      params.mode === "leads"
+        ? `facebook boutique entreprise ${shortCity} Cameroun`
+        : params.mode === "opportunities"
+          ? `appel offres financement ${shortCity} Cameroun`
+          : `emploi informatique ${shortCity} Cameroun`;
+    const broadResults = await searchLiveWebViaDuckDuckGo(fallbackQuery, 7);
+    pushUnique(broadResults);
+  }
+
+  return merged.slice(0, 14);
+}
+
+async function callNvidiaOrGroqJsonCompletion(
+  systemPrompt: string,
+  userPrompt: string
+): Promise<string> {
+  const stripThink = (raw: string) =>
+    raw.replace(/<think>[\s\S]*?<\/think>/gi, "").trim();
+
+  const tryOpenAICompatible = async (
+    endpointUrl: string,
+    apiKey: string,
+    models: string[]
+  ): Promise<string> => {
+    for (const modelId of models) {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 20000);
+      try {
+        const resp = await fetch(endpointUrl, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${apiKey}`,
+          },
+          body: JSON.stringify({
+            model: modelId,
+            messages: [
+              { role: "system", content: systemPrompt },
+              { role: "user", content: userPrompt },
+            ],
+            stream: false,
+            max_tokens: 4096,
+            temperature: 0.3,
+          }),
+          signal: controller.signal,
+        });
+        if (!resp.ok) continue;
+        const json: any = await resp.json();
+        const content = json?.choices?.[0]?.message?.content;
+        if (typeof content === "string" && content.trim()) {
+          return stripThink(content);
+        }
+      } catch {
+        // try next model
+      } finally {
+        clearTimeout(timer);
+      }
+    }
+    return "";
+  };
+
+  const nvidiaKey = getServerNvidiaApiKey();
+  if (nvidiaKey) {
+    const out = await tryOpenAICompatible(
+      "https://integrate.api.nvidia.com/v1/chat/completions",
+      nvidiaKey,
+      ["qwen/qwen4-35b-a3b", "meta/llama-3.3-70b-instruct"]
+    );
+    if (out) return out;
+  }
+
+  const groqKey = getServerGroqApiKey();
+  if (groqKey) {
+    const out = await tryOpenAICompatible(
+      "https://api.groq.com/openai/v1/chat/completions",
+      groqKey,
+      ["openai/gpt-oss-120b", "qwen/qwen3.8-27b", "openai/gpt-oss-20b"]
+    );
+    if (out) return out;
+  }
+
+  return "";
+}
+
+async function gatherLiveWebOpportunitiesContext(
+  latestPrompt: string,
+  careerProfileContext: string
+): Promise<string> {
+  // 1. Try Gemini Google Search Grounding first if API key is present
+  if (getServerGeminiApiKey()) {
+    const ai = createGeminiClient();
+    const groundedQuery = [
+      "Effectue une recherche web EN DIRECT via Google Search (priorité Cameroun : Douala, Yaoundé, Bafoussam, Buea, Kribi, Bamenda, Garoua, et opportunités à distance).",
+      careerProfileContext ? `Profil / Produits de l'utilisateur :\n${careerProfileContext}` : "",
+      `Demande exacte de l'utilisateur :\n${latestPrompt.slice(0, 1200)}`,
+      "Retourne des faits RÉELS, concrets et récents trouvés sur le web (offres d'emploi réelles avec nom de l'employeur, secteur, localisation et description du profil employeur ; OU communautés, entreprises, groupes Facebook/LinkedIn/Instagram et besoins réels de clients dans la zone demandée).",
+      "Cite des faits vérifiés et précis sans jamais inventer de contacts ni de fausses URL.",
+    ]
+      .filter(Boolean)
+      .join("\n\n");
+
+    const runGeminiSearch = async () => {
+      const modelsToTry = ["gemini-4-hydrogen", "gemini-3.5-flash-lite"];
+      for (const model of modelsToTry) {
+        try {
+          const interaction = await ai.interactions.create({
+            model,
+            input: groundedQuery,
+            tools: [{ type: "google_search" }],
+            store: false,
+          });
+          const text = (interaction.output_text || "").trim();
+          const citations = extractUrlCitationsFromInteraction(interaction);
+          if (text || citations.length > 0) {
+            const sourcesBlock =
+              citations.length > 0
+                ? `\nSources Web Vérifiées (${citations.length}) :\n` +
+                  citations
+                    .slice(0, 14)
+                    .map((c, idx) => `${idx + 1}. ${c.title || "Source"} — ${c.url}`)
+                    .join("\n")
+                : "";
+            return `[RECHERCHE WEB EN DIRECT — GOOGLE SEARCH GROUNDING]\n${text.slice(0, 4200)}${sourcesBlock}`;
+          }
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : String(err);
+          console.warn(`[OpportunitiesGrounder] ${model} failed:`, msg);
+          if (/403|401|PERMISSION_DENIED|API_KEY_INVALID|Generative Language API/i.test(msg)) {
+            break;
+          }
+        }
+      }
+      return "";
+    };
+
+    try {
+      const timeoutPromise = new Promise<string>((resolve) =>
+        setTimeout(() => resolve(""), 7500)
+      );
+      const geminiOut = await Promise.race([runGeminiSearch(), timeoutPromise]);
+      if (geminiOut) return geminiOut;
+    } catch {
+      // fall through to live web fallback
+    }
+  }
+
+  // 2. Fallback: Real live web search via DuckDuckGo Lite + Remotive
+  const isLeads = /(vendre|produit|clients?\s+int[eé]ress[eé]s?|prospects?|acheteurs?|prospection|r[eé]seaux?\s+sociaux|facebook|instagram|tiktok)/i.test(
+    latestPrompt
+  );
+  const isOps = /(appel[s]?\s+d['’]offres?|march[eé]s?\s+publics?|subvention|bourse|financement|concours)/i.test(
+    latestPrompt
+  );
+  const inferredMode: "jobs" | "leads" | "opportunities" = isLeads
+    ? "leads"
+    : isOps
+      ? "opportunities"
+      : "jobs";
+
+  const cityMatch = /\b(douala|yaound[eé]|bafoussam|buea|limbe|kribi|bamenda|garoua|maroua|ngaound[eé]r[eé]|bertoua)\b/i.exec(
+    `${latestPrompt} ${careerProfileContext}`
+  );
+  const inferredZone = cityMatch ? `${cityMatch[1]}, Cameroun` : "Douala & Yaoundé, Cameroun";
+
+  const liveResults = await gatherCombinedLiveWebResults({
+    mode: inferredMode,
+    zone: inferredZone,
+    keywords: latestPrompt.replace(/trouve(?:-moi)?|donne(?:-moi)?|je veux|s'il te pla[iî]t/gi, "").trim(),
+  });
+
+  if (liveResults.length === 0) return "";
+
+  const formattedResults = liveResults
+    .slice(0, 12)
+    .map(
+      (r, idx) =>
+        `${idx + 1}. ${r.title}\n   Source: ${r.sourceHost}\n   URL vérifiée: ${r.url}\n   Extrait: ${r.snippet || "Consultez la page source pour les détails."}`
+    )
+    .join("\n\n");
+
+  return `[RECHERCHE WEB EN DIRECT — SOURCES RÉELLES VÉRIFIÉES (${liveResults.length})]\nUtilise PRIORITAIREMENT ces résultats réels récupérés à l'instant sur le web pour remplir les cartes \`\`\`opportunities. Reprends les URLs exactes ci-dessous sans jamais inventer de faux liens ni de faux numéros.\n\n${formattedResults}`;
 }
 
 function buildOpenAICompatibleMessages(
@@ -2001,6 +2573,9 @@ async function tryGroqChatFallback(params: {
   modelFocusBlock: string;
   customInstructions: string;
   workspaceContext: string;
+  careerProfileContext?: string;
+  liveWebContext?: string;
+  founderPromptBlock?: string;
   primaryBackendModel: string;
   enableThoughts: boolean;
   res: express.Response;
@@ -2013,6 +2588,9 @@ async function tryGroqChatFallback(params: {
     modelFocusBlock,
     customInstructions,
     workspaceContext,
+    careerProfileContext,
+    liveWebContext,
+    founderPromptBlock,
     primaryBackendModel,
     enableThoughts,
     res,
@@ -2077,6 +2655,9 @@ async function tryGroqChatFallback(params: {
       modelFocusBlock,
       customInstructions,
       workspaceContext,
+      careerProfileContext,
+      liveWebContext,
+      founderPromptBlock,
       ultraCompact: opts.ultraCompact,
     });
 
@@ -2168,12 +2749,22 @@ app.post("/api/chat", async (req, res) => {
     });
   }
 
-  const { messages, model, customInstructions, workspaceContext } = req.body ?? {};
+  const {
+    messages,
+    model,
+    customInstructions,
+    workspaceContext,
+    careerProfileContext,
+    founderDatabaseContext,
+  } = req.body ?? {};
   if (!Array.isArray(messages) || messages.length === 0) {
     return res.status(400).json({
       error: "Requête invalide : la liste des messages est requise.",
     });
   }
+
+  const verifiedCaller = await verifyFirebaseBearer(req);
+  const isVerifiedFounder = verifiedCaller?.email === "ronysite4@gmail.com";
 
   const requestedModelId =
     typeof model === "string" && ALLOWED_MODELS.has(model)
@@ -2292,11 +2883,51 @@ app.post("/api/chat", async (req, res) => {
       ? workspaceContext.trim().slice(0, 6000)
       : "";
 
+  const sanitizedCareerProfileContext =
+    typeof careerProfileContext === "string"
+      ? careerProfileContext.trim().slice(0, 3500)
+      : "";
+
+  const sanitizedFounderDatabaseContext =
+    isVerifiedFounder && typeof founderDatabaseContext === "string"
+      ? founderDatabaseContext.trim().slice(0, 24000)
+      : "";
+
+  const founderPromptBlock = isVerifiedFounder
+    ? buildFounderRecognitionPrompt(sanitizedFounderDatabaseContext)
+    : "";
+
+  const latestUserText = (() => {
+    for (let i = recentMessages.length - 1; i >= 0; i--) {
+      if (recentMessages[i]?.role === "user" && typeof recentMessages[i]?.content === "string") {
+        return recentMessages[i].content;
+      }
+    }
+    return "";
+  })();
+
+  let liveWebOpportunitiesContext = "";
+  if (!hasBinaryNonImageAttachment && detectOpportunitySearchIntent(latestUserText)) {
+    liveWebOpportunitiesContext = await gatherLiveWebOpportunitiesContext(
+      latestUserText,
+      sanitizedCareerProfileContext
+    );
+  }
+
   const modelFocusBlock = tchoumiModelDef?.systemFocus
     ? `\n\n${tchoumiModelDef.systemFocus}`
     : "";
 
   let fullInstruction = `${TCHOUMI_SYSTEM_PROMPT}${modelFocusBlock}`;
+  if (founderPromptBlock) {
+    fullInstruction += `\n\n${founderPromptBlock}`;
+  }
+  if (sanitizedCareerProfileContext) {
+    fullInstruction += `\n\n${sanitizedCareerProfileContext}`;
+  }
+  if (liveWebOpportunitiesContext) {
+    fullInstruction += `\n\n${liveWebOpportunitiesContext}`;
+  }
   if (sanitizedCustomInstructions) {
     fullInstruction += `\n\nInstructions supplémentaires de l'utilisateur :\n${sanitizedCustomInstructions}`;
   }
@@ -2530,6 +3161,9 @@ app.post("/api/chat", async (req, res) => {
       modelFocusBlock,
       customInstructions: sanitizedCustomInstructions,
       workspaceContext: sanitizedWorkspaceContext,
+      careerProfileContext: sanitizedCareerProfileContext,
+      liveWebContext: liveWebOpportunitiesContext,
+      founderPromptBlock,
       primaryBackendModel,
       enableThoughts,
       res,
@@ -2600,6 +3234,370 @@ app.post("/api/chat", async (req, res) => {
     res.write(`data: [DONE]\n\n`);
     res.end();
   }
+});
+
+// Dedicated Live Opportunity, Employer Profile & Cameroon Social Lead Search Endpoint
+// Uses Gemini Google Search Grounding (if active) with automatic live web search + NVIDIA/Groq fallback
+app.post("/api/opportunities/search", async (req, res) => {
+  const apiKey = getServerGeminiApiKey();
+
+  const body = req.body ?? {};
+  const mode: "jobs" | "leads" | "opportunities" =
+    body.mode === "leads" || body.mode === "opportunities" ? body.mode : "jobs";
+  const zone = String(body.zone || "Douala & Yaoundé, Cameroun").trim().slice(0, 140);
+  const keywords = String(body.keywords || "").trim().slice(0, 300);
+  const channels = Array.isArray(body.channels)
+    ? body.channels.map((c: unknown) => String(c).trim()).filter(Boolean).slice(0, 8)
+    : ["Facebook", "LinkedIn", "Instagram", "Web Cameroun"];
+  const profile = body.profile && typeof body.profile === "object" ? body.profile : {};
+  const product = body.product && typeof body.product === "object" ? body.product : {};
+
+  if (mode === "jobs" && !keywords && !profile.headline && !(Array.isArray(profile.skills) && profile.skills.length > 0)) {
+    return res.status(400).json({
+      error: "Veuillez renseigner votre titre professionnel, vos compétences ou des mots-clés de poste.",
+    });
+  }
+  if (mode === "leads" && !keywords && !product.name) {
+    return res.status(400).json({
+      error: "Veuillez préciser le nom ou la description du produit/service à vendre.",
+    });
+  }
+
+  const profileLines = [
+    profile.fullName ? `Nom : ${String(profile.fullName).slice(0, 120)}` : "",
+    profile.headline ? `Titre / Expertise : ${String(profile.headline).slice(0, 200)}` : "",
+    Array.isArray(profile.skills) && profile.skills.length > 0
+      ? `Compétences : ${profile.skills.slice(0, 18).join(", ")}`
+      : "",
+    profile.city ? `Ville actuelle : ${String(profile.city).slice(0, 80)}, Cameroun` : "",
+    profile.experienceLevel ? `Niveau : ${String(profile.experienceLevel).slice(0, 80)}` : "",
+    profile.bio ? `Parcours : ${String(profile.bio).slice(0, 500)}` : "",
+  ]
+    .filter(Boolean)
+    .join("\n");
+
+  const productLines = [
+    product.name ? `Produit / Service : ${String(product.name).slice(0, 160)}` : "",
+    product.priceFcfa ? `Prix : ${String(product.priceFcfa).slice(0, 80)}` : "",
+    product.targetAudience ? `Clientèle cible : ${String(product.targetAudience).slice(0, 220)}` : "",
+    product.pitchNote ? `Atout clé : ${String(product.pitchNote).slice(0, 300)}` : "",
+  ]
+    .filter(Boolean)
+    .join("\n");
+
+  const searchTaskPrompt =
+    mode === "jobs"
+      ? [
+          "Trouve 5 à 7 VRAIES offres d'emploi et opportunités actuelles correspondant au profil ci-dessous, avec priorité au Cameroun (Douala, Yaoundé, Bafoussam, Buea, Kribi, Bamenda) et télétravail Afrique/International.",
+          profileLines,
+          keywords ? `Mots-clés ciblés : ${keywords}` : "",
+          `Zone géographique : ${zone}`,
+          "Explore des plateformes réelles (LinkedIn Jobs, Emploi.cm, Kamerpower, CamerounJob, MinaJobs, Optioncarriere, Taf4All, ReliefWeb, Remotive, sites carrière d'entreprises au Cameroun).",
+          "Pour chaque offre trouvée, fournis : le titre exact, le nom de l'employeur ou plateforme, le PROFIL DÉTAILLÉ DE L'EMPLOYEUR (secteur, ville, type/taille, description, site web réel si présent dans les résultats), les raisons de compatibilité avec le profil du candidat, le mode pour postuler et une stratégie d'approche.",
+        ]
+          .filter(Boolean)
+          .join("\n\n")
+      : mode === "leads"
+        ? [
+            "Effectue une RECHERCHE AVANCÉE sur les réseaux sociaux publics et le web camerounais (Facebook groupes/pages publics, LinkedIn, Instagram, TikTok, forums et annuaires locaux) pour identifier 5 à 7 prospects, entreprises, communautés, acheteurs potentiels ou signaux d'intérêt RÉELS pour le produit/service ci-dessous dans la zone demandée.",
+            productLines,
+            keywords ? `Produit / Recherche précise : ${keywords}` : "",
+            `Zone géographique prioritaire : ${zone}`,
+            `Réseaux / Canaux à cibler : ${channels.join(", ")}`,
+            "Pour chaque piste/prospect trouvé dans les résultats web, précise : qui c'est (entreprise, groupe communautaire actif, décideur public, boutique ou page active), sa localisation/zone, le réseau social ou canal trouvé, pourquoi il est intéressé par ce produit, et un angle d'approche WhatsApp / DM / Facebook prêt à l'emploi.",
+          ]
+            .filter(Boolean)
+            .join("\n\n")
+        : [
+            "Trouve 5 à 7 opportunités réelles et récentes (appels d'offres, marchés publics ARMP Cameroun, financements, bourses, subventions, concours d'innovation, partenariats tech B2B ou missions freelance) au Cameroun et en Afrique.",
+            profileLines,
+            productLines,
+            keywords ? `Thématique recherchée : ${keywords}` : "",
+            `Zone géographique : ${zone}`,
+          ]
+            .filter(Boolean)
+            .join("\n\n");
+
+  const jsonSchemaInstruction = `CONTRAINTE DE FORMAT STRICTE :
+Réponds UNIQUEMENT par un objet JSON valide (sans texte avant ni après, sans balise markdown) respectant exactement cette structure :
+{
+  "mode": "${mode}",
+  "zone": "${zone.replace(/"/g, "'")}",
+  "summary": "Synthèse brève et factuelle des résultats trouvés en direct",
+  "items": [
+    {
+      "id": "item_1",
+      "mode": "${mode}",
+      "title": "Titre du poste / Nom de la piste client / Intitulé de l'opportunité",
+      "companyOrLead": "Nom de l'employeur ou du prospect / communauté",
+      "location": "Ville, Pays",
+      "zoneMatch": "Quartier / Zone correspondante",
+      "contractOrChannel": "CDI · Hybride (ou Facebook · WhatsApp / LinkedIn)",
+      "compensationOrBudget": "Salaire FCFA ou budget estimé si connu, sinon 'À négocier / Selon grille'",
+      "summary": "Description concrète basée uniquement sur les résultats web réels",
+      "matchReasons": ["Raison précise 1", "Raison précise 2"],
+      "employerProfile": {
+        "name": "Nom de l'entreprise / organisation",
+        "sector": "Secteur d'activité",
+        "location": "Siège / Ville",
+        "sizeOrType": "Startup / PME / Multinationale / ONG / Communauté / Plateforme",
+        "description": "Présentation claire de l'employeur ou de l'entité",
+        "websiteUrl": "URL exacte issue des résultats web ou chaîne vide"
+      },
+      "actionUrl": "URL exacte de l'offre ou du profil issue des résultats web (sinon chaîne vide, n'invente JAMAIS une URL)",
+      "applyUrl": "URL exacte pour postuler ou contacter issue des résultats web (sinon chaîne vide)",
+      "sourceName": "LinkedIn / Emploi.cm / Optioncarriere / Taf4All / Facebook / Web",
+      "recommendedApproach": "Conseil concret d'approche ou de candidature adapté au Cameroun",
+      "nextStepPrompt": "Prompt prêt à envoyer à Tchoumi IA pour rédiger la lettre de motivation, le CV ou le message WhatsApp de prospection"
+    }
+  ]
+}`;
+
+  const sanitizeOpportunitiesPayload = (
+    rawText: string,
+    citations: Array<{ url: string; title?: string; snippet?: string }>
+  ) => {
+    const citationUrlSet = new Set(citations.map((c) => c.url));
+
+    const firstBrace = rawText.indexOf("{");
+    const lastBrace = rawText.lastIndexOf("}");
+    let parsed: any = null;
+    if (firstBrace !== -1 && lastBrace > firstBrace) {
+      try {
+        parsed = JSON.parse(rawText.slice(firstBrace, lastBrace + 1));
+      } catch {
+        parsed = null;
+      }
+    }
+
+    const normalizeUrl = (u: unknown): { url?: string; verified: boolean } => {
+      if (typeof u !== "string") return { verified: false };
+      const trimmed = u.trim();
+      if (!trimmed.startsWith("http://") && !trimmed.startsWith("https://")) {
+        return { verified: false };
+      }
+      try {
+        new URL(trimmed);
+        const isGrounded = citationUrlSet.has(trimmed);
+        return isGrounded ? { url: trimmed, verified: true } : { verified: false };
+      } catch {
+        return { verified: false };
+      }
+    };
+
+    const rawItems = Array.isArray(parsed?.items) ? parsed.items : [];
+    const sanitizedItems: any[] = rawItems
+      .filter((it: any) => it && typeof it === "object" && (it.title || it.companyOrLead))
+      .map((it: any, idx: number) => {
+        const actionCheck = normalizeUrl(it.actionUrl);
+        const applyCheck = normalizeUrl(it.applyUrl);
+        const siteCheck = normalizeUrl(it.employerProfile?.websiteUrl);
+        const verifiedFlag =
+          actionCheck.verified || applyCheck.verified || siteCheck.verified;
+
+        return {
+          id: String(it.id || `${mode}_${idx}_${Date.now()}`),
+          mode:
+            it.mode === "leads" || it.mode === "opportunities" || it.mode === "jobs"
+              ? it.mode
+              : mode,
+          title: String(it.title || "Opportunité").trim(),
+          companyOrLead: String(
+            it.companyOrLead || it.employerProfile?.name || "Organisation"
+          ).trim(),
+          location: it.location ? String(it.location).trim() : zone,
+          zoneMatch: it.zoneMatch ? String(it.zoneMatch).trim() : undefined,
+          contractOrChannel: it.contractOrChannel
+            ? String(it.contractOrChannel).trim()
+            : undefined,
+          compensationOrBudget: it.compensationOrBudget
+            ? String(it.compensationOrBudget).trim()
+            : undefined,
+          summary: String(it.summary || "").trim(),
+          matchReasons: Array.isArray(it.matchReasons)
+            ? it.matchReasons.map((r: unknown) => String(r).trim()).filter(Boolean)
+            : undefined,
+          employerProfile:
+            it.employerProfile && typeof it.employerProfile === "object"
+              ? {
+                  name: String(
+                    it.employerProfile.name || it.companyOrLead || "Employeur"
+                  ).trim(),
+                  sector: it.employerProfile.sector
+                    ? String(it.employerProfile.sector).trim()
+                    : undefined,
+                  location: it.employerProfile.location
+                    ? String(it.employerProfile.location).trim()
+                    : undefined,
+                  sizeOrType: it.employerProfile.sizeOrType
+                    ? String(it.employerProfile.sizeOrType).trim()
+                    : undefined,
+                  description: it.employerProfile.description
+                    ? String(it.employerProfile.description).trim()
+                    : undefined,
+                  websiteUrl: siteCheck.url,
+                }
+              : undefined,
+          actionUrl: actionCheck.url,
+          applyUrl: applyCheck.url,
+          isVerifiedCitation: verifiedFlag,
+          sourceName: it.sourceName ? String(it.sourceName).trim() : undefined,
+          recommendedApproach: it.recommendedApproach
+            ? String(it.recommendedApproach).trim()
+            : undefined,
+          nextStepPrompt: it.nextStepPrompt
+            ? String(it.nextStepPrompt).trim()
+            : undefined,
+        };
+      });
+
+    if (sanitizedItems.length === 0 && citations.length > 0) {
+      for (let i = 0; i < Math.min(citations.length, 7); i++) {
+        const c = citations[i];
+        let host = "Web";
+        try {
+          host = new URL(c.url).hostname.replace(/^www\./, "");
+        } catch {
+          // ignore
+        }
+        sanitizedItems.push({
+          id: `${mode}_src_${i}_${Date.now()}`,
+          mode,
+          title: c.title || "Résultat web vérifié",
+          companyOrLead: host,
+          location: zone,
+          contractOrChannel: mode === "leads" ? `${host} · Prospection` : `${host} · Opportunité`,
+          summary: c.snippet || rawText.slice(0, 260) || "Source vérifiée trouvée en direct sur le web.",
+          employerProfile: {
+            name: host,
+            sector: mode === "leads" ? "Réseau social / Marché local" : "Recrutement / Organisation",
+            location: zone,
+            sizeOrType: "Source Web Vérifiée",
+            description: c.snippet || `Page publiée sur ${host} correspondant à votre recherche.`,
+            websiteUrl: c.url,
+          },
+          actionUrl: c.url,
+          applyUrl: c.url,
+          isVerifiedCitation: true,
+          sourceName: host,
+          recommendedApproach:
+            mode === "leads"
+              ? "Consultez cette page ou communauté puis lancez le script WhatsApp/DM adapté."
+              : "Consultez directement l'offre vérifiée puis demandez à Tchoumi IA de préparer votre CV et lettre.",
+          nextStepPrompt:
+            mode === "leads"
+              ? `Rédige un message WhatsApp et un post Facebook percutant pour contacter "${c.title || host}" (${zone}) à propos de mon offre.`
+              : `Prépare un CV ciblé et une lettre de motivation percutante pour l'offre "${c.title || host}" (${zone}).`,
+        });
+      }
+    }
+
+    return {
+      summary:
+        typeof parsed?.summary === "string" && parsed.summary.trim()
+          ? parsed.summary.trim()
+          : `${sanitizedItems.length} résultat(s) réel(s) trouvé(s) en direct pour ${zone}.`,
+      items: sanitizedItems,
+    };
+  };
+
+  let lastSearchError: unknown = null;
+
+  // 1. Primary live grounding via Gemini Google Search (when active and permitted)
+  if (apiKey) {
+    const ai = createGeminiClient();
+    const modelsToTry = ["gemini-4-hydrogen", "gemini-3.5-flash-lite"];
+    for (const model of modelsToTry) {
+      try {
+        const interaction = await ai.interactions.create({
+          model,
+          input: `${searchTaskPrompt}\n\n${jsonSchemaInstruction}`,
+          system_instruction:
+            "Tu es le moteur de recherche temps réel de Tchoumi IA pour le Cameroun. Utilise Google Search pour trouver des données actuelles et réelles. N'invente JAMAIS d'URL, de numéro de téléphone ou de fausse entreprise : si une URL exacte n'est pas dans les résultats, laisse le champ URL vide.",
+          tools: [{ type: "google_search" }],
+          store: false,
+        });
+
+        const rawText = (interaction.output_text || "").trim();
+        const citations = extractUrlCitationsFromInteraction(interaction);
+        const payload = sanitizeOpportunitiesPayload(rawText, citations);
+
+        if (payload.items.length > 0 || citations.length > 0) {
+          return res.json({
+            mode,
+            zone,
+            summary: payload.summary,
+            items: payload.items,
+            sources: citations,
+          });
+        }
+      } catch (err) {
+        lastSearchError = err;
+        const msg = err instanceof Error ? err.message : String(err);
+        console.warn(`[OpportunitiesAPI] Gemini ${model} failed:`, msg);
+        if (/403|401|PERMISSION_DENIED|API_KEY_INVALID|Generative Language API/i.test(msg)) {
+          break;
+        }
+      }
+    }
+  }
+
+  // 2. Resilient Fallback: Live DuckDuckGo Lite + Remotive Search + NVIDIA/Groq Structuring
+  try {
+    const webResults = await gatherCombinedLiveWebResults({
+      mode,
+      zone,
+      keywords,
+      channels,
+      profileHeadline: typeof profile.headline === "string" ? profile.headline : undefined,
+      profileSkills: Array.isArray(profile.skills) ? profile.skills.map(String) : undefined,
+      productName: typeof product.name === "string" ? product.name : undefined,
+    });
+
+    if (webResults.length > 0) {
+      const citationsForCheck = webResults.map((r) => ({
+        url: r.url,
+        title: r.title,
+        snippet: r.snippet,
+      }));
+
+      const webResultsText = webResults
+        .map(
+          (r, idx) =>
+            `[${idx + 1}] Titre: ${r.title}\n    Source: ${r.sourceHost}\n    URL: ${r.url}\n    Extrait: ${r.snippet || "Aucun extrait"}`
+        )
+        .join("\n\n");
+
+      const synthesizedRaw = await callNvidiaOrGroqJsonCompletion(
+        "Tu es Tchoumi IA, le moteur d'opportunités et de prospection du Cameroun. Tu transformes des résultats web RÉELS en JSON strictement fondé sur les sources fournies. RÈGLE CRITIQUE : n'utilise QUE les URLs exactes fournies dans [1..N] (copie-les caractère pour caractère dans actionUrl / applyUrl / websiteUrl) et n'invente jamais d'URL ni de numéro de téléphone.",
+        `${searchTaskPrompt}\n\nRÉSULTATS WEB RÉELS RÉCUPÉRÉS EN DIRECT :\n${webResultsText}\n\nUtilise ces résultats réels pour remplir 5 à 7 items pertinents.\n\n${jsonSchemaInstruction}`
+      );
+
+      const payload = sanitizeOpportunitiesPayload(synthesizedRaw, citationsForCheck);
+      if (payload.items.length > 0) {
+        return res.json({
+          mode,
+          zone,
+          summary: payload.summary,
+          items: payload.items,
+          sources: webResults.slice(0, 10).map((r) => ({ url: r.url, title: r.title })),
+        });
+      }
+    }
+  } catch (fallbackErr) {
+    lastSearchError = fallbackErr;
+    console.warn(
+      "[OpportunitiesAPI] Live web fallback failed:",
+      fallbackErr instanceof Error ? fallbackErr.message : fallbackErr
+    );
+  }
+
+  return res.status(502).json({
+    error: getFriendlyErrorMessage(
+      lastSearchError ||
+        "La recherche web en direct n'a pas pu aboutir pour le moment. Réessayez dans quelques instants."
+    ),
+  });
 });
 
 const LIVE_ALLOWED_VOICES = new Set(["Zephyr", "Puck", "Charon", "Kore", "Fenrir"]);

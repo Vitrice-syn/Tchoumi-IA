@@ -13,6 +13,7 @@ import {
   Settings,
   LogOut,
   X,
+  Briefcase,
 } from 'lucide-react';
 import { Chat, User, UserPlan, Language } from '../types';
 import { AI_NAME } from '../constants';
@@ -24,6 +25,7 @@ import { logout } from '../firebase';
 interface SidebarProps {
   chats: Chat[];
   activeChatId: string | null;
+  activeView?: 'chat' | 'settings' | 'radar';
   language: Language;
   user: User | null;
   plan?: UserPlan;
@@ -32,6 +34,7 @@ interface SidebarProps {
   onDeleteChat: (id: string) => void;
   onOpenSettings: (category?: string) => void;
   onQuickImageMode?: () => void;
+  onOpenOpportunityStudio?: () => void;
   onLogin?: () => void;
   onClose?: () => void;
 }
@@ -39,6 +42,7 @@ interface SidebarProps {
 export const Sidebar: React.FC<SidebarProps> = ({
   chats,
   activeChatId,
+  activeView = 'chat',
   language,
   user,
   plan = 'free',
@@ -47,6 +51,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onDeleteChat,
   onOpenSettings,
   onQuickImageMode,
+  onOpenOpportunityStudio,
   onLogin,
   onClose,
 }) => {
@@ -131,6 +136,19 @@ export const Sidebar: React.FC<SidebarProps> = ({
           onQuickImageMode();
         } else {
           onNewChat();
+        }
+        if (window.innerWidth < 768) onClose?.();
+      },
+    },
+    {
+      id: 'opportunities',
+      label: language === 'en' ? 'Jobs & Leads Radar' : 'Radar Emploi & Clients',
+      icon: Briefcase,
+      onClick: () => {
+        if (onOpenOpportunityStudio) {
+          onOpenOpportunityStudio();
+        } else {
+          window.dispatchEvent(new CustomEvent('tchoumi-open-opportunity-studio'));
         }
         if (window.innerWidth < 768) onClose?.();
       },
@@ -309,17 +327,25 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
       {/* Clean Gemini-style Action Navigation */}
       <nav className="px-2.5 py-1 space-y-0.5 shrink-0">
-        {navItems.map((item) => (
-          <button
-            key={item.id}
-            type="button"
-            onClick={item.onClick}
-            className="w-full flex items-center gap-3.5 px-3 py-2.5 rounded-full text-[13.5px] font-medium text-gray-200 hover:text-white hover:bg-white/[0.06] transition-colors cursor-pointer text-left"
-          >
-            <item.icon size={17} className="text-gray-300 shrink-0" strokeWidth={1.8} />
-            <span className="truncate">{item.label}</span>
-          </button>
-        ))}
+        {navItems.map((item) => {
+          const isActive = item.id === 'opportunities' && activeView === 'radar';
+          return (
+            <button
+              key={item.id}
+              type="button"
+              onClick={item.onClick}
+              className={cn(
+                "w-full flex items-center gap-3.5 px-3 py-2.5 rounded-full text-[13.5px] font-medium transition-colors cursor-pointer text-left",
+                isActive
+                  ? "bg-[#22252f] text-white"
+                  : "text-gray-200 hover:text-white hover:bg-white/[0.06]"
+              )}
+            >
+              <item.icon size={17} className={isActive ? "text-blue-400 shrink-0" : "text-gray-300 shrink-0"} strokeWidth={1.8} />
+              <span className="truncate">{item.label}</span>
+            </button>
+          );
+        })}
       </nav>
 
       {/* Section Header + Filter */}
