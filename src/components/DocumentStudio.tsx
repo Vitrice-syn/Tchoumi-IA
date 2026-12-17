@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Download,
   Edit3,
@@ -13,7 +13,6 @@ import {
   List,
   Type,
   Eye,
-  Columns2,
   RefreshCw,
 } from 'lucide-react';
 import { cn } from '../lib/utils';
@@ -27,6 +26,52 @@ import {
 
 const ACCENT_SWATCHES = ['#2563eb', '#059669', '#dc2626', '#7c3aed', '#d97706'];
 
+const AutoGrowTextarea: React.FC<{
+  value: string;
+  onChange: (val: string) => void;
+  placeholder?: string;
+  className?: string;
+  style?: React.CSSProperties;
+  readOnly?: boolean;
+}> = ({ value, onChange, placeholder, className, style, readOnly }) => {
+  const ref = useRef<HTMLTextAreaElement>(null);
+
+  const resize = () => {
+    const el = ref.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    el.style.height = `${el.scrollHeight}px`;
+  };
+
+  useEffect(() => {
+    resize();
+  }, [value]);
+
+  useEffect(() => {
+    window.addEventListener('resize', resize);
+    return () => window.removeEventListener('resize', resize);
+  }, []);
+
+  return (
+    <textarea
+      ref={ref}
+      rows={1}
+      value={value}
+      readOnly={readOnly}
+      placeholder={placeholder}
+      onChange={(e) => {
+        onChange(e.target.value);
+        resize();
+      }}
+      className={cn(
+        'w-full bg-transparent outline-none resize-none overflow-hidden',
+        className
+      )}
+      style={style}
+    />
+  );
+};
+
 export const DocumentEditorModal: React.FC<{
   initialDoc: DocumentPayload;
   rawPdfPreviewUrl?: string;
@@ -36,18 +81,26 @@ export const DocumentEditorModal: React.FC<{
   const [docState, setDocState] = useState<DocumentPayload>(() =>
     normalizeDocumentPayload(initialDoc)
   );
-  const [viewMode, setViewMode] = useState<'split' | 'edit' | 'preview' | 'original-pdf'>(
-    rawPdfPreviewUrl && initialDoc.sections.length === 0 ? 'original-pdf' : 'split'
+  const [mode, setMode] = useState<'edit' | 'preview' | 'original-pdf'>(
+    rawPdfPreviewUrl && initialDoc.sections.length === 0 ? 'original-pdf' : 'edit'
   );
   const [exportingType, setExportingType] = useState<'pdf' | 'docx' | null>(null);
   const [exportedDone, setExportedDone] = useState<'pdf' | 'docx' | null>(null);
 
+  const onChangeRef = useRef(onChange);
+  onChangeRef.current = onChange;
+  const isFirstRenderRef = useRef(true);
+
+  useEffect(() => {
+    if (isFirstRenderRef.current) {
+      isFirstRenderRef.current = false;
+      return;
+    }
+    onChangeRef.current?.(docState);
+  }, [docState]);
+
   const updateDoc = (updater: (prev: DocumentPayload) => DocumentPayload) => {
-    setDocState((prev) => {
-      const next = updater(prev);
-      onChange?.(next);
-      return next;
-    });
+    setDocState(updater);
   };
 
   const wordCount = useMemo(() => {
@@ -75,7 +128,7 @@ export const DocumentEditorModal: React.FC<{
     const newSec: DocumentSection = {
       id: `sec_${Date.now()}`,
       heading: `Nouvelle section ${docState.sections.length + 1}`,
-      paragraphs: ['Saisissez votre texte ici...'],
+      paragraphs: ['Tapez votre contenu directement ici...'],
       bullets: [],
     };
     updateDoc((prev) => ({
@@ -118,91 +171,52 @@ export const DocumentEditorModal: React.FC<{
   };
 
   const accent = docState.accentColor || '#2563eb';
+  const isEditing = mode === 'edit';
 
   return (
     <div className="fixed inset-0 z-[170] bg-[#07090f] text-white flex flex-col">
-      {/* Top Studio Bar */}
-      <div className="shrink-0 px-4 py-3 bg-[#0e111a] border-b border-white/10 flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-3 min-w-0 flex-1">
-          <div
-            className={cn(
-              'w-9 h-9 rounded-xl flex items-center justify-center font-black text-xs shrink-0',
-              docState.format === 'word' || docState.format === 'docx'
-                ? 'bg-blue-600/20 text-blue-300 border border-blue-500/30'
-                : 'bg-rose-500/20 text-rose-300 border border-rose-500/30'
-            )}
-          >
-            {docState.format === 'word' || docState.format === 'docx' ? 'W' : 'PDF'}
-          </div>
-          <div className="min-w-0 flex-1 max-w-md">
-            <input
-              type="text"
-              value={docState.title}
-              onChange={(e) => updateDoc((d) => ({ ...d, title: e.target.value }))}
-              className="w-full bg-transparent text-sm sm:text-base font-bold text-white outline-none border-b border-transparent focus:border-indigo-500 truncate"
-              placeholder="Titre du document..."
-            />
-            <div className="text-[11px] text-gray-400 tabular-nums">
-              Éditeur Tchoumi IA · {docState.sections.length} section{docState.sections.length > 1 ? 's' : ''} · {wordCount} mots · ~{approxPages} page{approxPages > 1 ? 's' : ''}
+      {/* Responsive Top Header */}
+      <div className="shrink-0 px-3 sm:px-5 py-2.5 sm:py-3 bg-[#0e111a] border-b border-white/10 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5">
+        {/* Row 1 (always full width on mobile so title never squishes) */}
+        <div className="flex items-center justify-between gap-2.5 min-w-0 flex-1">
+          <div className="flex items-center gap-2.5 min-w-0 flex-1">
+            <div
+              className={cn(
+                'w-9 h-9 rounded-xl flex items-center justify-center font-black text-xs shrink-0',
+                docState.format === 'word' || docState.format === 'docx'
+                  ? 'bg-blue-600/20 text-blue-300 border border-blue-500/30'
+                  : 'bg-rose-500/20 text-rose-300 border border-rose-500/30'
+              )}
+            >
+              {docState.format === 'word' || docState.format === 'docx' ? 'W' : 'PDF'}
             </div>
-          </div>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2 shrink-0">
-          <div className="hidden md:flex items-center gap-1 p-1 rounded-lg bg-black/40 border border-white/10 text-xs">
-            <button
-              type="button"
-              onClick={() => setViewMode('split')}
-              className={cn(
-                'px-2.5 py-1 rounded-md flex items-center gap-1.5 cursor-pointer transition-colors',
-                viewMode === 'split' ? 'bg-indigo-600 text-white' : 'text-gray-400 hover:text-white'
-              )}
-            >
-              <Columns2 size={13} />
-              <span>Édition + A4</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setViewMode('edit')}
-              className={cn(
-                'px-2.5 py-1 rounded-md flex items-center gap-1.5 cursor-pointer transition-colors',
-                viewMode === 'edit' ? 'bg-indigo-600 text-white' : 'text-gray-400 hover:text-white'
-              )}
-            >
-              <Edit3 size={13} />
-              <span>Éditeur</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setViewMode('preview')}
-              className={cn(
-                'px-2.5 py-1 rounded-md flex items-center gap-1.5 cursor-pointer transition-colors',
-                viewMode === 'preview' ? 'bg-indigo-600 text-white' : 'text-gray-400 hover:text-white'
-              )}
-            >
-              <Eye size={13} />
-              <span>Aperçu A4</span>
-            </button>
-            {rawPdfPreviewUrl && (
-              <button
-                type="button"
-                onClick={() => setViewMode('original-pdf')}
-                className={cn(
-                  'px-2.5 py-1 rounded-md flex items-center gap-1.5 cursor-pointer transition-colors',
-                  viewMode === 'original-pdf' ? 'bg-rose-600 text-white' : 'text-gray-400 hover:text-white'
-                )}
-              >
-                <FileText size={13} />
-                <span>PDF Original</span>
-              </button>
-            )}
+            <div className="min-w-0 flex-1">
+              <div className="text-sm sm:text-base font-bold text-white truncate">
+                {docState.title || 'Document sans titre'}
+              </div>
+              <div className="text-[11px] text-gray-400 truncate tabular-nums">
+                Édition directe · {docState.sections.length} section{docState.sections.length > 1 ? 's' : ''} · {wordCount} mots · ~{approxPages} p.
+              </div>
+            </div>
           </div>
 
           <button
             type="button"
+            onClick={onClose}
+            className="sm:hidden p-2 rounded-xl bg-white/10 hover:bg-white/20 text-white transition-colors cursor-pointer shrink-0"
+            title="Fermer l’éditeur"
+          >
+            <X size={16} />
+          </button>
+        </div>
+
+        {/* Row 2 on mobile / Right cluster on desktop */}
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <button
+            type="button"
             onClick={() => handleExport('docx')}
             disabled={exportingType !== null}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold transition-colors cursor-pointer disabled:opacity-50"
+            className="flex-1 sm:flex-initial flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold transition-colors cursor-pointer disabled:opacity-50"
           >
             {exportingType === 'docx' ? (
               <RefreshCw size={13} className="animate-spin" />
@@ -218,7 +232,7 @@ export const DocumentEditorModal: React.FC<{
             type="button"
             onClick={() => handleExport('pdf')}
             disabled={exportingType !== null}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white hover:bg-gray-100 text-slate-950 text-xs font-semibold transition-colors cursor-pointer disabled:opacity-50"
+            className="flex-1 sm:flex-initial flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-xl bg-white hover:bg-gray-100 text-slate-950 text-xs font-semibold transition-colors cursor-pointer disabled:opacity-50"
           >
             {exportingType === 'pdf' ? (
               <RefreshCw size={13} className="animate-spin" />
@@ -233,7 +247,7 @@ export const DocumentEditorModal: React.FC<{
           <button
             type="button"
             onClick={onClose}
-            className="p-2 rounded-xl bg-white/10 hover:bg-white/20 text-white transition-colors cursor-pointer"
+            className="hidden sm:inline-flex p-2 rounded-xl bg-white/10 hover:bg-white/20 text-white transition-colors cursor-pointer"
             title="Fermer l’éditeur"
           >
             <X size={16} />
@@ -241,20 +255,61 @@ export const DocumentEditorModal: React.FC<{
         </div>
       </div>
 
-      {/* Formatting Sub-bar */}
-      <div className="shrink-0 px-4 py-2 bg-[#0b0d14] border-b border-white/10 flex flex-wrap items-center justify-between gap-3 text-xs">
+      {/* Compact Responsive Formatting Toolbar */}
+      <div className="shrink-0 px-3 sm:px-5 py-2 bg-[#0b0d14] border-b border-white/10 flex flex-wrap items-center justify-between gap-2 text-xs">
         <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={addSection}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-indigo-600/20 hover:bg-indigo-600/35 text-indigo-200 border border-indigo-500/30 font-medium cursor-pointer transition-colors"
-          >
-            <Plus size={13} />
-            <span>Ajouter section</span>
-          </button>
+          <div className="flex items-center gap-1 p-0.5 rounded-lg bg-black/40 border border-white/10">
+            <button
+              type="button"
+              onClick={() => setMode('edit')}
+              className={cn(
+                'px-2.5 py-1 rounded-md flex items-center gap-1.5 cursor-pointer transition-colors text-[11px] font-medium',
+                mode === 'edit' ? 'bg-indigo-600 text-white' : 'text-gray-400 hover:text-white'
+              )}
+            >
+              <Edit3 size={12} />
+              <span>Éditer sur la page</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setMode('preview')}
+              className={cn(
+                'px-2.5 py-1 rounded-md flex items-center gap-1.5 cursor-pointer transition-colors text-[11px] font-medium',
+                mode === 'preview' ? 'bg-indigo-600 text-white' : 'text-gray-400 hover:text-white'
+              )}
+            >
+              <Eye size={12} />
+              <span>Lecture</span>
+            </button>
+            {rawPdfPreviewUrl && (
+              <button
+                type="button"
+                onClick={() => setMode('original-pdf')}
+                className={cn(
+                  'px-2.5 py-1 rounded-md flex items-center gap-1.5 cursor-pointer transition-colors text-[11px] font-medium',
+                  mode === 'original-pdf' ? 'bg-rose-600 text-white' : 'text-gray-400 hover:text-white'
+                )}
+              >
+                <FileText size={12} />
+                <span>PDF Original</span>
+              </button>
+            )}
+          </div>
 
-          <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white/5 border border-white/10">
-            <span className="text-gray-400 text-[11px]">Style :</span>
+          {isEditing && (
+            <button
+              type="button"
+              onClick={addSection}
+              className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-indigo-600/20 hover:bg-indigo-600/35 text-indigo-200 border border-indigo-500/30 text-[11px] font-medium cursor-pointer transition-colors"
+            >
+              <Plus size={12} />
+              <span>Ajouter section</span>
+            </button>
+          )}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="flex items-center gap-1 px-2 py-1 rounded-lg bg-white/5 border border-white/10">
             <button
               type="button"
               onClick={() => updateDoc((d) => ({ ...d, fontTheme: 'sans' }))}
@@ -277,8 +332,7 @@ export const DocumentEditorModal: React.FC<{
             </button>
           </div>
 
-          <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white/5 border border-white/10">
-            <span className="text-gray-400 text-[11px]">Accent :</span>
+          <div className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-white/5 border border-white/10">
             {ACCENT_SWATCHES.map((hex) => (
               <button
                 key={hex}
@@ -296,9 +350,9 @@ export const DocumentEditorModal: React.FC<{
         </div>
       </div>
 
-      {/* Main Split Workspace */}
-      {viewMode === 'original-pdf' && rawPdfPreviewUrl ? (
-        <div className="flex-1 bg-[#11131a] p-4 flex flex-col">
+      {/* Main Direct-on-Document Workspace */}
+      {mode === 'original-pdf' && rawPdfPreviewUrl ? (
+        <div className="flex-1 bg-[#11131a] p-3 sm:p-5 flex flex-col">
           <iframe
             src={rawPdfPreviewUrl}
             title={docState.title}
@@ -306,410 +360,399 @@ export const DocumentEditorModal: React.FC<{
           />
         </div>
       ) : (
-        <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-12">
-          {/* Left Editable Form Pane */}
-          {(viewMode === 'split' || viewMode === 'edit') && (
-            <div
-              className={cn(
-                'overflow-y-auto p-4 sm:p-6 space-y-4 border-r border-white/10 bg-[#090b11]',
-                viewMode === 'split' ? 'lg:col-span-6' : 'lg:col-span-12 max-w-4xl mx-auto w-full'
-              )}
-            >
-              {/* Document Header Metadata */}
-              <div className="rounded-xl border border-white/10 bg-[#0f121b] p-4 space-y-3">
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div>
-                    <label className="block text-[11px] text-gray-400 mb-1">Titre du document</label>
-                    <input
-                      type="text"
-                      value={docState.title}
-                      onChange={(e) => updateDoc((d) => ({ ...d, title: e.target.value }))}
-                      className="w-full bg-black/40 border border-white/10 rounded-lg px-3 py-1.5 text-sm text-white outline-none focus:border-indigo-500"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-[11px] text-gray-400 mb-1">Auteur / Organisation</label>
-                    <input
-                      type="text"
-                      value={docState.author || ''}
-                      onChange={(e) => updateDoc((d) => ({ ...d, author: e.target.value }))}
-                      className="w-full bg-black/40 border border-white/10 rounded-lg px-3 py-1.5 text-sm text-white outline-none focus:border-indigo-500"
-                    />
-                  </div>
-                </div>
-                <div>
-                  <label className="block text-[11px] text-gray-400 mb-1">Sous-titre / Description</label>
+        <div className="flex-1 overflow-y-auto bg-[#12151f] p-2.5 sm:p-6 md:p-8">
+          <div
+            className={cn(
+              'w-full max-w-[780px] mx-auto bg-white text-slate-900 rounded-lg shadow-2xl overflow-hidden',
+              docState.fontTheme === 'serif' ? 'font-serif' : 'font-sans'
+            )}
+          >
+            <div className="h-2 w-full" style={{ backgroundColor: accent }} />
+
+            <div className="p-5 sm:p-10 md:p-12 space-y-6">
+              {/* Direct On-Document Header (Author, Title, Subtitle) */}
+              <div className="space-y-1.5">
+                {isEditing ? (
                   <input
                     type="text"
-                    value={docState.subtitle || ''}
-                    onChange={(e) => updateDoc((d) => ({ ...d, subtitle: e.target.value }))}
-                    className="w-full bg-black/40 border border-white/10 rounded-lg px-3 py-1.5 text-sm text-white outline-none focus:border-indigo-500"
+                    value={docState.author || ''}
+                    onChange={(e) => updateDoc((d) => ({ ...d, author: e.target.value }))}
+                    placeholder="AUTEUR / ORGANISATION"
+                    className="w-full bg-transparent text-[11px] font-bold uppercase tracking-[0.16em] outline-none rounded px-1 -mx-1 py-0.5 hover:bg-slate-100 focus:bg-indigo-50/70 transition-colors"
+                    style={{ color: accent }}
                   />
-                </div>
+                ) : (
+                  docState.author && (
+                    <div
+                      className="text-[11px] font-bold uppercase tracking-[0.16em]"
+                      style={{ color: accent }}
+                    >
+                      {docState.author}
+                    </div>
+                  )
+                )}
+
+                {isEditing ? (
+                  <AutoGrowTextarea
+                    value={docState.title}
+                    onChange={(val) => updateDoc((d) => ({ ...d, title: val }))}
+                    placeholder="Titre du document..."
+                    className="text-xl sm:text-3xl font-extrabold text-slate-950 leading-tight rounded px-1 -mx-1 py-0.5 hover:bg-slate-100 focus:bg-indigo-50/70 transition-colors"
+                  />
+                ) : (
+                  <h1 className="text-xl sm:text-3xl font-extrabold text-slate-950 leading-tight">
+                    {docState.title}
+                  </h1>
+                )}
+
+                {isEditing ? (
+                  <AutoGrowTextarea
+                    value={docState.subtitle || ''}
+                    onChange={(val) => updateDoc((d) => ({ ...d, subtitle: val }))}
+                    placeholder="Ajouter un sous-titre ou une description (optionnel)..."
+                    className="text-xs sm:text-sm text-slate-600 leading-relaxed rounded px-1 -mx-1 py-0.5 hover:bg-slate-100 focus:bg-indigo-50/70 transition-colors placeholder:text-slate-300"
+                  />
+                ) : (
+                  docState.subtitle && (
+                    <p className="text-xs sm:text-sm text-slate-600 leading-relaxed">
+                      {docState.subtitle}
+                    </p>
+                  )
+                )}
               </div>
 
-              {/* Editable Sections */}
-              {docState.sections.map((sec, sIdx) => (
-                <div
-                  key={sec.id}
-                  className="rounded-xl border border-white/10 bg-[#0f121b] p-4 space-y-3"
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-2 flex-1 min-w-0">
-                      <span
-                        className="text-xs font-mono font-bold px-2 py-0.5 rounded bg-white/5"
-                        style={{ color: accent }}
-                      >
-                        {sIdx + 1}
-                      </span>
-                      <input
-                        type="text"
-                        value={sec.heading}
-                        onChange={(e) =>
-                          updateSection(sec.id, (s) => ({ ...s, heading: e.target.value }))
-                        }
-                        className="flex-1 bg-transparent text-sm font-bold text-white outline-none border-b border-white/10 focus:border-indigo-500 py-0.5"
-                      />
-                    </div>
-                    <div className="flex items-center gap-1 shrink-0">
-                      <button
-                        type="button"
-                        onClick={() => moveSection(sIdx, -1)}
-                        disabled={sIdx === 0}
-                        className="p-1 rounded hover:bg-white/10 text-gray-400 disabled:opacity-30 cursor-pointer"
-                        title="Monter"
-                      >
-                        <ChevronUp size={14} />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => moveSection(sIdx, 1)}
-                        disabled={sIdx === docState.sections.length - 1}
-                        className="p-1 rounded hover:bg-white/10 text-gray-400 disabled:opacity-30 cursor-pointer"
-                        title="Descendre"
-                      >
-                        <ChevronDown size={14} />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => deleteSection(sec.id)}
-                        className="p-1 rounded hover:bg-red-500/20 text-red-400 cursor-pointer"
-                        title="Supprimer la section"
-                      >
-                        <Trash2 size={14} />
-                      </button>
-                    </div>
-                  </div>
+              {/* Direct On-Document Sections */}
+              <div className="border-t border-slate-200 pt-5 space-y-7">
+                {docState.sections.map((sec, idx) => (
+                  <section
+                    key={sec.id}
+                    className={cn(
+                      'group/sec relative space-y-2.5 rounded-lg transition-colors',
+                      isEditing && 'hover:bg-slate-50/60 p-2 -mx-2 sm:p-3 sm:-mx-3'
+                    )}
+                  >
+                    {/* Section Heading Row */}
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="flex items-baseline gap-1.5 flex-1 min-w-0">
+                        <span
+                          className="text-base sm:text-lg font-bold shrink-0"
+                          style={{ color: accent }}
+                        >
+                          {idx + 1}.
+                        </span>
+                        {isEditing ? (
+                          <AutoGrowTextarea
+                            value={sec.heading}
+                            onChange={(val) =>
+                              updateSection(sec.id, (s) => ({ ...s, heading: val }))
+                            }
+                            placeholder="Titre de la section..."
+                            className="text-base sm:text-lg font-bold leading-snug rounded px-1 -mx-1 hover:bg-slate-100 focus:bg-indigo-50/70 transition-colors"
+                            style={{ color: accent }}
+                          />
+                        ) : (
+                          <h2
+                            className="text-base sm:text-lg font-bold leading-snug"
+                            style={{ color: accent }}
+                          >
+                            {sec.heading}
+                          </h2>
+                        )}
+                      </div>
 
-                  {/* Paragraphs */}
-                  <div className="space-y-2">
+                      {isEditing && (
+                        <div className="flex items-center gap-0.5 shrink-0 opacity-80 sm:opacity-40 group-hover/sec:opacity-100 transition-opacity">
+                          <button
+                            type="button"
+                            onClick={() => moveSection(idx, -1)}
+                            disabled={idx === 0}
+                            className="p-1 rounded hover:bg-slate-200 text-slate-500 disabled:opacity-30 cursor-pointer"
+                            title="Monter"
+                          >
+                            <ChevronUp size={14} />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => moveSection(idx, 1)}
+                            disabled={idx === docState.sections.length - 1}
+                            className="p-1 rounded hover:bg-slate-200 text-slate-500 disabled:opacity-30 cursor-pointer"
+                            title="Descendre"
+                          >
+                            <ChevronDown size={14} />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => deleteSection(sec.id)}
+                            className="p-1 rounded hover:bg-red-100 text-red-500 cursor-pointer"
+                            title="Supprimer cette section"
+                          >
+                            <Trash2 size={14} />
+                          </button>
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Direct On-Document Paragraphs */}
                     {sec.paragraphs.map((para, pIdx) => (
-                      <div key={pIdx} className="flex items-start gap-2">
-                        <textarea
-                          rows={3}
-                          value={para}
-                          onChange={(e) =>
-                            updateSection(sec.id, (s) => ({
-                              ...s,
-                              paragraphs: s.paragraphs.map((item, i) =>
-                                i === pIdx ? e.target.value : item
-                              ),
-                            }))
-                          }
-                          className="flex-1 bg-black/40 border border-white/10 rounded-lg px-3 py-2 text-xs sm:text-sm text-gray-100 outline-none focus:border-indigo-500 resize-y"
-                        />
+                      <div key={pIdx} className="group/para relative flex items-start gap-1.5">
+                        {isEditing ? (
+                          <>
+                            <AutoGrowTextarea
+                              value={para}
+                              onChange={(val) =>
+                                updateSection(sec.id, (s) => ({
+                                  ...s,
+                                  paragraphs: s.paragraphs.map((item, i) =>
+                                    i === pIdx ? val : item
+                                  ),
+                                }))
+                              }
+                              placeholder="Tapez un paragraphe..."
+                              className="text-[13.5px] sm:text-sm text-slate-700 leading-relaxed rounded px-1.5 -mx-1.5 py-0.5 hover:bg-slate-100/80 focus:bg-indigo-50/70 transition-colors"
+                            />
+                            <button
+                              type="button"
+                              onClick={() =>
+                                updateSection(sec.id, (s) => ({
+                                  ...s,
+                                  paragraphs: s.paragraphs.filter((_, i) => i !== pIdx),
+                                }))
+                              }
+                              className="p-1 rounded hover:bg-red-100 text-slate-400 hover:text-red-600 opacity-70 sm:opacity-0 group-hover/para:opacity-100 transition-opacity cursor-pointer shrink-0"
+                              title="Supprimer le paragraphe"
+                            >
+                              <X size={13} />
+                            </button>
+                          </>
+                        ) : (
+                          <p className="text-[13.5px] sm:text-sm text-slate-700 leading-relaxed whitespace-pre-wrap">
+                            {para}
+                          </p>
+                        )}
+                      </div>
+                    ))}
+
+                    {/* Direct On-Document Bullets */}
+                    {sec.bullets && sec.bullets.length > 0 && (
+                      <ul className="list-disc pl-5 space-y-1 text-[13.5px] text-slate-700">
+                        {sec.bullets.map((b, bIdx) => (
+                          <li key={bIdx} className="group/bullet">
+                            {isEditing ? (
+                              <div className="flex items-start gap-1.5">
+                                <AutoGrowTextarea
+                                  value={b}
+                                  onChange={(val) =>
+                                    updateSection(sec.id, (s) => ({
+                                      ...s,
+                                      bullets: (s.bullets || []).map((item, i) =>
+                                        i === bIdx ? val : item
+                                      ),
+                                    }))
+                                  }
+                                  placeholder="Élément de liste..."
+                                  className="text-[13.5px] text-slate-700 leading-snug rounded px-1 -mx-1 hover:bg-slate-100/80 focus:bg-indigo-50/70 transition-colors"
+                                />
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    updateSection(sec.id, (s) => ({
+                                      ...s,
+                                      bullets: (s.bullets || []).filter((_, i) => i !== bIdx),
+                                    }))
+                                  }
+                                  className="p-0.5 rounded hover:bg-red-100 text-slate-400 hover:text-red-600 opacity-70 sm:opacity-0 group-hover/bullet:opacity-100 transition-opacity cursor-pointer shrink-0"
+                                  title="Supprimer la puce"
+                                >
+                                  <X size={12} />
+                                </button>
+                              </div>
+                            ) : (
+                              <span>{b}</span>
+                            )}
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+
+                    {/* Direct On-Document Editable Table */}
+                    {sec.table && sec.table.headers.length > 0 && (
+                      <div className="space-y-1.5 pt-1">
+                        <div className="overflow-x-auto">
+                          <table className="w-full text-xs border border-slate-300 border-collapse">
+                            <thead>
+                              <tr style={{ backgroundColor: accent }} className="text-white">
+                                {sec.table.headers.map((h, ci) => (
+                                  <th key={ci} className="px-2.5 py-2 text-left font-semibold border border-slate-300">
+                                    {isEditing ? (
+                                      <input
+                                        type="text"
+                                        value={h}
+                                        onChange={(e) =>
+                                          updateSection(sec.id, (s) => ({
+                                            ...s,
+                                            table: s.table
+                                              ? {
+                                                  ...s.table,
+                                                  headers: s.table.headers.map((hh, i) =>
+                                                    i === ci ? e.target.value : hh
+                                                  ),
+                                                }
+                                              : undefined,
+                                          }))
+                                        }
+                                        className="w-full bg-transparent text-white font-semibold outline-none border-b border-transparent focus:border-white/70"
+                                      />
+                                    ) : (
+                                      h
+                                    )}
+                                  </th>
+                                ))}
+                              </tr>
+                            </thead>
+                            <tbody>
+                              {sec.table.rows.map((row, ri) => (
+                                <tr key={ri} className={ri % 2 === 1 ? 'bg-slate-50' : 'bg-white'}>
+                                  {sec.table!.headers.map((_, ci) => (
+                                    <td key={ci} className="px-2.5 py-1.5 border border-slate-300 text-slate-700">
+                                      {isEditing ? (
+                                        <input
+                                          type="text"
+                                          value={row[ci] || ''}
+                                          onChange={(e) =>
+                                            updateSection(sec.id, (s) => ({
+                                              ...s,
+                                              table: s.table
+                                                ? {
+                                                    ...s.table,
+                                                    rows: s.table.rows.map((rr, rIdx) =>
+                                                      rIdx === ri
+                                                        ? s.table!.headers.map((__, cIdx) =>
+                                                            cIdx === ci ? e.target.value : rr[cIdx] || ''
+                                                          )
+                                                        : rr
+                                                    ),
+                                                  }
+                                                : undefined,
+                                            }))
+                                          }
+                                          className="w-full bg-transparent text-slate-700 outline-none focus:bg-indigo-50/70 rounded px-1 -mx-1"
+                                        />
+                                      ) : (
+                                        row[ci] || ''
+                                      )}
+                                    </td>
+                                  ))}
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+                        {isEditing && (
+                          <div className="flex items-center gap-3 text-[11px]">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                updateSection(sec.id, (s) => ({
+                                  ...s,
+                                  table: s.table
+                                    ? {
+                                        ...s.table,
+                                        rows: [
+                                          ...s.table.rows,
+                                          s.table.headers.map(() => ''),
+                                        ],
+                                      }
+                                    : undefined,
+                                }))
+                              }
+                              className="text-indigo-600 hover:text-indigo-800 font-medium cursor-pointer"
+                            >
+                              + Ajouter une ligne
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                updateSection(sec.id, (s) => ({ ...s, table: undefined }))
+                              }
+                              className="text-red-500 hover:text-red-700 cursor-pointer"
+                            >
+                              Supprimer tableau
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    )}
+
+                    {/* Discreet Inline Section Insert Bar */}
+                    {isEditing && (
+                      <div className="flex flex-wrap items-center gap-1.5 pt-1">
                         <button
                           type="button"
                           onClick={() =>
                             updateSection(sec.id, (s) => ({
                               ...s,
-                              paragraphs: s.paragraphs.filter((_, i) => i !== pIdx),
+                              paragraphs: [...s.paragraphs, 'Nouveau paragraphe...'],
                             }))
                           }
-                          className="p-1.5 rounded-lg hover:bg-red-500/20 text-gray-400 hover:text-red-300 cursor-pointer"
-                          title="Supprimer le paragraphe"
+                          className="flex items-center gap-1 px-2 py-1 rounded-md bg-slate-100 hover:bg-slate-200 text-[11px] text-slate-600 font-medium cursor-pointer transition-colors"
                         >
-                          <Trash2 size={13} />
+                          <Type size={11} /> + Paragraphe
                         </button>
-                      </div>
-                    ))}
-                  </div>
-
-                  {/* Bullets */}
-                  {sec.bullets && sec.bullets.length > 0 && (
-                    <div className="space-y-1.5 pl-2 border-l border-white/10">
-                      <span className="block text-[11px] text-gray-400">Points clés :</span>
-                      {sec.bullets.map((b, bIdx) => (
-                        <div key={bIdx} className="flex items-center gap-2">
-                          <span className="text-indigo-400 text-xs">•</span>
-                          <input
-                            type="text"
-                            value={b}
-                            onChange={(e) =>
-                              updateSection(sec.id, (s) => ({
-                                ...s,
-                                bullets: (s.bullets || []).map((item, i) =>
-                                  i === bIdx ? e.target.value : item
-                                ),
-                              }))
-                            }
-                            className="flex-1 bg-black/40 border border-white/10 rounded-lg px-2.5 py-1 text-xs text-gray-100 outline-none focus:border-indigo-500"
-                          />
+                        <button
+                          type="button"
+                          onClick={() =>
+                            updateSection(sec.id, (s) => ({
+                              ...s,
+                              bullets: [...(s.bullets || []), 'Nouveau point clé'],
+                            }))
+                          }
+                          className="flex items-center gap-1 px-2 py-1 rounded-md bg-slate-100 hover:bg-slate-200 text-[11px] text-slate-600 font-medium cursor-pointer transition-colors"
+                        >
+                          <List size={11} /> + Puce
+                        </button>
+                        {!sec.table && (
                           <button
                             type="button"
                             onClick={() =>
                               updateSection(sec.id, (s) => ({
                                 ...s,
-                                bullets: (s.bullets || []).filter((_, i) => i !== bIdx),
+                                table: {
+                                  headers: ['Élément', 'Détail', 'Valeur'],
+                                  rows: [
+                                    ['Ligne 1', 'Description', '100'],
+                                    ['Ligne 2', 'Description', '200'],
+                                  ],
+                                },
                               }))
                             }
-                            className="p-1 text-gray-500 hover:text-red-400 cursor-pointer"
+                            className="flex items-center gap-1 px-2 py-1 rounded-md bg-slate-100 hover:bg-slate-200 text-[11px] text-slate-600 font-medium cursor-pointer transition-colors"
                           >
-                            <X size={12} />
+                            <TableIcon size={11} /> + Tableau
                           </button>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-
-                  {/* Editable Table */}
-                  {sec.table && (
-                    <div className="overflow-x-auto border border-white/10 rounded-lg p-2 bg-black/30 space-y-2">
-                      <div className="flex items-center justify-between text-[11px] text-gray-400">
-                        <span>Tableau modifiable</span>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            updateSection(sec.id, (s) => ({
-                              ...s,
-                              table: s.table
-                                ? {
-                                    ...s.table,
-                                    rows: [
-                                      ...s.table.rows,
-                                      s.table.headers.map(() => ''),
-                                    ],
-                                  }
-                                : undefined,
-                            }))
-                          }
-                          className="text-indigo-300 hover:text-white cursor-pointer"
-                        >
-                          + Ligne
-                        </button>
+                        )}
                       </div>
-                      <table className="w-full text-xs">
-                        <thead>
-                          <tr>
-                            {sec.table.headers.map((h, ci) => (
-                              <th key={ci} className="p-1">
-                                <input
-                                  type="text"
-                                  value={h}
-                                  onChange={(e) =>
-                                    updateSection(sec.id, (s) => ({
-                                      ...s,
-                                      table: s.table
-                                        ? {
-                                            ...s.table,
-                                            headers: s.table.headers.map((hh, i) =>
-                                              i === ci ? e.target.value : hh
-                                            ),
-                                          }
-                                        : undefined,
-                                    }))
-                                  }
-                                  className="w-full bg-indigo-950/60 border border-indigo-500/30 rounded px-2 py-1 text-white font-semibold"
-                                />
-                              </th>
-                            ))}
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {sec.table.rows.map((row, ri) => (
-                            <tr key={ri}>
-                              {sec.table!.headers.map((_, ci) => (
-                                <td key={ci} className="p-1">
-                                  <input
-                                    type="text"
-                                    value={row[ci] || ''}
-                                    onChange={(e) =>
-                                      updateSection(sec.id, (s) => ({
-                                        ...s,
-                                        table: s.table
-                                          ? {
-                                              ...s.table,
-                                              rows: s.table.rows.map((rr, rIdx) =>
-                                                rIdx === ri
-                                                  ? s.table!.headers.map((__, cIdx) =>
-                                                      cIdx === ci ? e.target.value : rr[cIdx] || ''
-                                                    )
-                                                  : rr
-                                              ),
-                                            }
-                                          : undefined,
-                                      }))
-                                    }
-                                    className="w-full bg-black/50 border border-white/10 rounded px-2 py-1 text-gray-200"
-                                  />
-                                </td>
-                              ))}
-                            </tr>
-                          ))}
-                        </tbody>
-                      </table>
-                    </div>
-                  )}
-
-                  {/* Quick Section Add Controls */}
-                  <div className="flex flex-wrap items-center gap-2 pt-1">
-                    <button
-                      type="button"
-                      onClick={() =>
-                        updateSection(sec.id, (s) => ({
-                          ...s,
-                          paragraphs: [...s.paragraphs, ''],
-                        }))
-                      }
-                      className="flex items-center gap-1 px-2.5 py-1 rounded-md bg-white/5 hover:bg-white/10 text-[11px] text-gray-300 cursor-pointer"
-                    >
-                      <Type size={11} /> + Paragraphe
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        updateSection(sec.id, (s) => ({
-                          ...s,
-                          bullets: [...(s.bullets || []), 'Nouveau point clé'],
-                        }))
-                      }
-                      className="flex items-center gap-1 px-2.5 py-1 rounded-md bg-white/5 hover:bg-white/10 text-[11px] text-gray-300 cursor-pointer"
-                    >
-                      <List size={11} /> + Puce
-                    </button>
-                    {!sec.table && (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          updateSection(sec.id, (s) => ({
-                            ...s,
-                            table: {
-                              headers: ['Élément', 'Détail', 'Valeur'],
-                              rows: [
-                                ['Ligne 1', 'Description', '100'],
-                                ['Ligne 2', 'Description', '200'],
-                              ],
-                            },
-                          }))
-                        }
-                        className="flex items-center gap-1 px-2.5 py-1 rounded-md bg-white/5 hover:bg-white/10 text-[11px] text-gray-300 cursor-pointer"
-                      >
-                        <TableIcon size={11} /> + Tableau
-                      </button>
                     )}
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
+                  </section>
+                ))}
 
-          {/* Right Live A4 Page Preview */}
-          {(viewMode === 'split' || viewMode === 'preview') && (
-            <div
-              className={cn(
-                'overflow-y-auto p-4 sm:p-8 bg-[#12151f]',
-                viewMode === 'split' ? 'lg:col-span-6' : 'lg:col-span-12'
-              )}
-            >
-              <div
-                className={cn(
-                  'max-w-[740px] mx-auto bg-white text-slate-900 rounded-md shadow-2xl overflow-hidden',
-                  docState.fontTheme === 'serif' ? 'font-serif' : 'font-sans'
+                {isEditing && (
+                  <button
+                    type="button"
+                    onClick={addSection}
+                    className="w-full py-2.5 rounded-xl border border-dashed border-slate-300 hover:border-indigo-400 hover:bg-indigo-50/50 text-slate-500 hover:text-indigo-700 text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                  >
+                    <Plus size={14} />
+                    <span>Ajouter un nouveau chapitre / section</span>
+                  </button>
                 )}
-              >
-                <div className="h-2 w-full" style={{ backgroundColor: accent }} />
-                <div className="p-8 sm:p-12 space-y-6">
-                  <div>
-                    {docState.author && (
-                      <div
-                        className="text-[11px] font-bold uppercase tracking-[0.16em] mb-2"
-                        style={{ color: accent }}
-                      >
-                        {docState.author}
-                      </div>
-                    )}
-                    <h1 className="text-2xl sm:text-3xl font-extrabold text-slate-950 leading-tight">
-                      {docState.title}
-                    </h1>
-                    {docState.subtitle && (
-                      <p className="mt-2 text-sm text-slate-600 leading-relaxed">
-                        {docState.subtitle}
-                      </p>
-                    )}
-                  </div>
+              </div>
 
-                  <div className="border-t border-slate-200 pt-5 space-y-6">
-                    {docState.sections.map((sec, idx) => (
-                      <section key={sec.id} className="space-y-2.5">
-                        <h2
-                          className="text-base sm:text-lg font-bold"
-                          style={{ color: accent }}
-                        >
-                          {idx + 1}. {sec.heading}
-                        </h2>
-                        {sec.paragraphs.map((p, pi) => (
-                          <p
-                            key={pi}
-                            className="text-[13.5px] sm:text-sm text-slate-700 leading-relaxed whitespace-pre-wrap"
-                          >
-                            {p}
-                          </p>
-                        ))}
-                        {sec.bullets && sec.bullets.length > 0 && (
-                          <ul className="list-disc pl-5 space-y-1 text-[13.5px] text-slate-700">
-                            {sec.bullets.map((b, bi) => (
-                              <li key={bi}>{b}</li>
-                            ))}
-                          </ul>
-                        )}
-                        {sec.table && sec.table.headers.length > 0 && (
-                          <div className="overflow-x-auto pt-1">
-                            <table className="w-full text-xs border border-slate-300 border-collapse">
-                              <thead>
-                                <tr style={{ backgroundColor: accent }} className="text-white">
-                                  {sec.table.headers.map((h, ci) => (
-                                    <th key={ci} className="px-3 py-2 text-left font-semibold border border-slate-300">
-                                      {h}
-                                    </th>
-                                  ))}
-                                </tr>
-                              </thead>
-                              <tbody>
-                                {sec.table.rows.map((row, ri) => (
-                                  <tr key={ri} className={ri % 2 === 1 ? 'bg-slate-50' : 'bg-white'}>
-                                    {sec.table!.headers.map((_, ci) => (
-                                      <td key={ci} className="px-3 py-2 border border-slate-300 text-slate-700">
-                                        {row[ci] || ''}
-                                      </td>
-                                    ))}
-                                  </tr>
-                                ))}
-                              </tbody>
-                            </table>
-                          </div>
-                        )}
-                      </section>
-                    ))}
-                  </div>
-
-                  <div className="pt-6 border-t border-slate-200 flex items-center justify-between text-[11px] text-slate-400">
-                    <span>Tchoumi IA Studio</span>
-                    <span>~{approxPages} page{approxPages > 1 ? 's' : ''}</span>
-                  </div>
-                </div>
+              <div className="pt-6 border-t border-slate-200 flex items-center justify-between text-[11px] text-slate-400">
+                <span>Tchoumi IA Studio</span>
+                <span>~{approxPages} page{approxPages > 1 ? 's' : ''}</span>
               </div>
             </div>
-          )}
+          </div>
         </div>
       )}
     </div>

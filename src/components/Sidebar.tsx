@@ -251,10 +251,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
           <button
             type="button"
             onClick={() => {
-              setIsSearchOpen((prev) => {
-                if (prev) setSearchQuery('');
-                return !prev;
-              });
+              const nextOpen = !isSearchOpen;
+              setIsSearchOpen(nextOpen);
+              if (!nextOpen) setSearchQuery('');
             }}
             className={cn(
               "p-2 rounded-full transition-colors cursor-pointer",

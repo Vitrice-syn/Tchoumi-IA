@@ -297,16 +297,14 @@ export const ImageEditStudio: React.FC<{
   };
 
   const handleDeletePatch = (id: string) => {
-    setPatches((prev) => {
-      const next = prev.filter((p) => p.id !== id);
-      if (selectedId === id) {
-        setSelectedId(next[0]?.id || null);
-      }
-      if (editingPatchId === id) {
-        setEditingPatchId(null);
-      }
-      return next;
-    });
+    const next = patches.filter((p) => p.id !== id);
+    setPatches(next);
+    if (selectedId === id) {
+      setSelectedId(next[0]?.id || null);
+    }
+    if (editingPatchId === id) {
+      setEditingPatchId(null);
+    }
   };
 
   const handleReset = () => {
