@@ -22,6 +22,13 @@ import {
 } from './DataChartRenderer';
 import { CanvaDesignStudio, DesignStudioPayload } from './CanvaDesignStudio';
 import { ImageEditStudio, ImageEditPayload } from './ImageEditStudio';
+import { DocumentStudioCard, DocumentEditorModal } from './DocumentStudio';
+import {
+  DocumentPayload,
+  dataUrlToArrayBuffer,
+  parseDocxArrayBuffer,
+  tryParseDocumentJson,
+} from '../lib/documentUtils';
 import { MediaGenerationLoader } from './MediaGenerationLoader';
 import { TchoumiLogo } from './TchoumiLogo';
 
@@ -122,6 +129,10 @@ export const MessageItem: React.FC<MessageItemProps> = ({
   const [mediaLoaded, setMediaLoaded] = React.useState(false);
   const [mediaError, setMediaError] = React.useState(false);
   const [editingGeneratedImage, setEditingGeneratedImage] = React.useState(false);
+  const [editingDocument, setEditingDocument] = React.useState<{
+    payload: DocumentPayload;
+    rawPdfUrl?: string;
+  } | null>(null);
   const imageRef = React.useRef<HTMLImageElement>(null);
   const videoRef = React.useRef<HTMLVideoElement>(null);
   const longPressTimerRef = React.useRef<NodeJS.Timeout | null>(null);
@@ -312,6 +323,15 @@ export const MessageItem: React.FC<MessageItemProps> = ({
         isAssistant ? "flex justify-start" : "flex justify-end"
       )}
     >
+      {/* Interactive Word / PDF Document Editor Modal */}
+      {editingDocument && (
+        <DocumentEditorModal
+          initialDoc={editingDocument.payload}
+          rawPdfPreviewUrl={editingDocument.rawPdfUrl}
+          onClose={() => setEditingDocument(null)}
+        />
+      )}
+
       {/* Lightbox Modal for enlarged image */}
       <AnimatePresence>
         {previewImage && (
@@ -377,37 +397,126 @@ export const MessageItem: React.FC<MessageItemProps> = ({
         {/* User Attachments Preview */}
         {message.attachments && message.attachments.length > 0 && (
           <div className="flex flex-wrap gap-2 mb-2.5 not-prose">
-            {message.attachments.map((att, idx) => (
-              <div
-                key={idx}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  if (att.dataUrl && att.type.startsWith('image/')) setPreviewImage(att.dataUrl);
-                }}
-                className="flex items-center gap-2 p-2 bg-black/25 border border-white/15 rounded-2xl max-w-xs cursor-pointer hover:bg-black/35 transition-all group/att"
-              >
-                {att.type.startsWith('image/') ? (
-                  <div className="w-10 h-10 rounded-xl overflow-hidden shrink-0 border border-white/10 relative">
-                    <img src={att.dataUrl} alt={att.name} className="w-full h-full object-cover" />
-                    <div className="absolute inset-0 bg-black/30 opacity-0 group-hover/att:opacity-100 flex items-center justify-center transition-opacity">
-                      <Maximize2 size={12} className="text-white" />
+            {message.attachments.map((att, idx) => {
+              const lowerAttName = (att.name || '').toLowerCase();
+              const isDocx = lowerAttName.endsWith('.docx') || att.type?.includes('wordprocessingml');
+              const isPdf = lowerAttName.endsWith('.pdf') || att.type === 'application/pdf';
+              const isEditableText = lowerAttName.endsWith('.txt') || lowerAttName.endsWith('.md');
+              const canOpenInStudio = isDocx || isPdf || isEditableText || Boolean(att.parsedDoc);
+
+              const handleOpenAttachmentInStudio = async (e: React.MouseEvent) => {
+                e.stopPropagation();
+                if (att.parsedDoc) {
+                  setEditingDocument({ payload: att.parsedDoc as DocumentPayload });
+                  return;
+                }
+                if (isDocx && att.dataUrl) {
+                  try {
+                    const buf = dataUrlToArrayBuffer(att.dataUrl);
+                    if (buf) {
+                      const parsed = await parseDocxArrayBuffer(buf, att.name);
+                      setEditingDocument({ payload: parsed.payload });
+                      return;
+                    }
+                  } catch {
+                    // fallback below
+                  }
+                }
+                if (isPdf) {
+                  setEditingDocument({
+                    rawPdfUrl: att.dataUrl,
+                    payload: {
+                      format: 'pdf',
+                      title: att.name.replace(/\.pdf$/i, ''),
+                      author: 'Document importé',
+                      sections: [
+                        {
+                          id: 'sec_1',
+                          heading: 'Notes et contenu éditable',
+                          paragraphs: [
+                            att.extractedText ||
+                              "Ajoutez ou modifiez ici le contenu de votre document pour le réexporter en PDF ou en fichier Word (.docx).",
+                          ],
+                          bullets: [],
+                        },
+                      ],
+                    },
+                  });
+                  return;
+                }
+                if (att.extractedText || att.dataUrl) {
+                  let text = att.extractedText || '';
+                  if (!text && att.dataUrl.includes(',')) {
+                    try {
+                      text = decodeURIComponent(escape(atob(att.dataUrl.split(',')[1])));
+                    } catch {
+                      text = '';
+                    }
+                  }
+                  setEditingDocument({
+                    payload: {
+                      format: 'word',
+                      title: att.name.replace(/\.\w+$/, ''),
+                      sections: [
+                        {
+                          id: 'sec_1',
+                          heading: 'Contenu du document',
+                          paragraphs: text ? text.split(/\n{2,}/) : [''],
+                          bullets: [],
+                        },
+                      ],
+                    },
+                  });
+                }
+              };
+
+              return (
+                <div
+                  key={idx}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    if (att.dataUrl && att.type.startsWith('image/')) {
+                      setPreviewImage(att.dataUrl);
+                    } else if (canOpenInStudio) {
+                      void handleOpenAttachmentInStudio(e);
+                    }
+                  }}
+                  className="flex items-center gap-2 p-2 bg-black/25 border border-white/15 rounded-2xl max-w-xs cursor-pointer hover:bg-black/35 transition-all group/att"
+                >
+                  {att.type.startsWith('image/') ? (
+                    <div className="w-10 h-10 rounded-xl overflow-hidden shrink-0 border border-white/10 relative">
+                      <img src={att.dataUrl} alt={att.name} className="w-full h-full object-cover" />
+                      <div className="absolute inset-0 bg-black/30 opacity-0 group-hover/att:opacity-100 flex items-center justify-center transition-opacity">
+                        <Maximize2 size={12} className="text-white" />
+                      </div>
+                    </div>
+                  ) : att.type.startsWith('video/') ? (
+                    <div className="w-10 h-10 rounded-xl bg-indigo-500/15 flex items-center justify-center text-indigo-300 shrink-0">
+                      <Video size={18} />
+                    </div>
+                  ) : (
+                    <div className="w-10 h-10 rounded-xl bg-white/10 flex items-center justify-center text-indigo-200 shrink-0">
+                      <FileText size={18} />
+                    </div>
+                  )}
+                  <div className="flex flex-col min-w-0 pr-1">
+                    <span className="text-xs text-white truncate font-medium">{att.name}</span>
+                    <div className="flex items-center gap-2">
+                      <span className="text-[10px] text-white/60 tabular-nums">{(att.size / 1024).toFixed(0)} KB</span>
+                      {canOpenInStudio && (
+                        <button
+                          type="button"
+                          onClick={(e) => void handleOpenAttachmentInStudio(e)}
+                          className="text-[10px] font-semibold text-cyan-300 hover:text-white underline cursor-pointer"
+                        >
+                          Ouvrir & Modifier
+                        </button>
+                      )}
                     </div>
                   </div>
-                ) : att.type.startsWith('video/') ? (
-                  <div className="w-10 h-10 rounded-xl bg-indigo-500/15 flex items-center justify-center text-indigo-300 shrink-0">
-                    <Video size={18} />
-                  </div>
-                ) : (
-                  <div className="w-10 h-10 rounded-xl bg-white/10 flex items-center justify-center text-indigo-200 shrink-0">
-                    <FileText size={18} />
-                  </div>
-                )}
-                <div className="flex flex-col min-w-0 pr-1">
-                  <span className="text-xs text-white truncate font-medium">{att.name}</span>
-                  <span className="text-[10px] text-white/60 tabular-nums">{(att.size / 1024).toFixed(0)} KB</span>
                 </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         )}
 
@@ -975,10 +1084,29 @@ export const MessageItem: React.FC<MessageItemProps> = ({
                         }
                       }
 
+                      if (
+                        isBlock &&
+                        (lang === 'document' || lang === 'pdf' || lang === 'word' || lang === 'docx')
+                      ) {
+                        const fallbackFmt = lang === 'word' || lang === 'docx' ? 'word' : undefined;
+                        if (isStreaming) {
+                          return renderStreamingCard('Rédaction et mise en page de votre document PDF / Word...');
+                        }
+                        const parsed = tryParseDocumentJson(codeString, fallbackFmt);
+                        if (parsed && parsed.title) {
+                          return <DocumentStudioCard payload={parsed} />;
+                        }
+                        return renderStreamingCard('Document en cours de finalisation — cliquez sur Réessayer si incomplet.');
+                      }
+
                       if (isBlock && (lang === 'chart' || lang === 'recharts' || lang === 'json' || className?.includes('chart'))) {
                         try {
                           const trimmed = codeString.trim();
                           if (trimmed.startsWith('{')) {
+                            const parsedDoc = tryParseDocumentJson(trimmed);
+                            if (parsedDoc && Array.isArray(parsedDoc.sections) && parsedDoc.title) {
+                              return <DocumentStudioCard payload={parsedDoc} />;
+                            }
                             const parsedAny = JSON.parse(trimmed);
                             if (parsedAny && Array.isArray(parsedAny.charts) && parsedAny.charts.length > 0) {
                               return <ChartGridRenderer payload={parsedAny as ChartGridPayload} />;

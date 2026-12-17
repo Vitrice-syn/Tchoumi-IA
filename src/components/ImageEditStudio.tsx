@@ -1,7 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Download,
-  SlidersHorizontal,
   Sparkles,
   Plus,
   Trash2,
@@ -9,12 +8,21 @@ import {
   RefreshCw,
   Undo2,
   Move,
-  Type,
+  MousePointer2,
+  Pipette,
+  Paintbrush,
+  SlidersHorizontal,
   Wand2,
   Maximize2,
   X,
-  Eye,
   AlertCircle,
+  AlignLeft,
+  AlignCenter,
+  AlignRight,
+  Bold,
+  Minus,
+  Check,
+  Eraser,
 } from 'lucide-react';
 import { cn } from '../lib/utils';
 import { AnimatePresence, motion } from 'motion/react';
@@ -57,6 +65,15 @@ interface NormalizedPatch extends Required<Omit<ImageEditPatch, 'badgeBg'>> {
   badgeBg?: string;
 }
 
+interface BrushStroke {
+  id: string;
+  points: Array<{ x: number; y: number }>; // normalized 0..100
+  color: string;
+  sizePct: number; // % of image width (0.5..10)
+}
+
+type CanvasTool = 'select' | 'add-text' | 'eyedropper' | 'brush';
+
 const DEFAULT_FILTERS: Required<ImageEditFilters> = {
   brightness: 100,
   contrast: 100,
@@ -71,8 +88,8 @@ function normalizePatches(patches?: ImageEditPatch[]): NormalizedPatch[] {
   if (!Array.isArray(patches)) return [];
   return patches.map((p, idx) => ({
     id: String(p.id || `patch_${idx + 1}`),
-    x: Number.isFinite(Number(p.x)) ? Math.max(0, Math.min(98, Number(p.x))) : 10,
-    y: Number.isFinite(Number(p.y)) ? Math.max(0, Math.min(98, Number(p.y))) : 10 + idx * 10,
+    x: Number.isFinite(Number(p.x)) ? Math.max(0, Math.min(96, Number(p.x))) : 10,
+    y: Number.isFinite(Number(p.y)) ? Math.max(0, Math.min(96, Number(p.y))) : 10 + idx * 10,
     width: Number.isFinite(Number(p.width)) ? Math.max(4, Math.min(100, Number(p.width))) : 36,
     height: Number.isFinite(Number(p.height)) ? Math.max(3, Math.min(100, Number(p.height))) : 9,
     patchBg: p.patchBg || p.badgeBg || 'rgba(15, 23, 42, 0.92)',
@@ -103,6 +120,15 @@ function fontWeightToCss(weight: NormalizedPatch['fontWeight']): number {
   }
 }
 
+function rgbToHex(r: number, g: number, b: number): string {
+  return (
+    '#' +
+    [r, g, b]
+      .map((x) => Math.max(0, Math.min(255, Math.round(x))).toString(16).padStart(2, '0'))
+      .join('')
+  );
+}
+
 export const ImageEditStudio: React.FC<{
   payload: ImageEditPayload;
   sourceImageUrl?: string;
@@ -111,6 +137,7 @@ export const ImageEditStudio: React.FC<{
   const activeSourceUrl = localUploadedUrl || sourceImageUrl || '';
 
   const [patches, setPatches] = useState<NormalizedPatch[]>(() => normalizePatches(payload.patches));
+  const [strokes, setStrokes] = useState<BrushStroke[]>([]);
   const [filters, setFilters] = useState<Required<ImageEditFilters>>(() => ({
     ...DEFAULT_FILTERS,
     ...(payload.filters || {}),
@@ -118,8 +145,14 @@ export const ImageEditStudio: React.FC<{
   const [selectedId, setSelectedId] = useState<string | null>(
     () => normalizePatches(payload.patches)[0]?.id || null
   );
-  const [activeTab, setActiveTab] = useState<'patches' | 'filters' | 'ai'>('patches');
-  const [showEditor, setShowEditor] = useState(true);
+  const [editingPatchId, setEditingPatchId] = useState<string | null>(null);
+  const [activeTool, setActiveTool] = useState<CanvasTool>('select');
+  const [brushColor, setBrushColor] = useState<string>('#0f172a');
+  const [brushSizePct, setBrushSizePct] = useState<number>(3);
+  const [sampledFeedback, setSampledFeedback] = useState<string | null>(null);
+  const [showFiltersBar, setShowFiltersBar] = useState(false);
+  const [showAiBar, setShowAiBar] = useState(false);
+
   const [aiPrompt, setAiPrompt] = useState(payload.aiEditPrompt || '');
   const [aiResultUrl, setAiResultUrl] = useState<string | null>(null);
   const [viewMode, setViewMode] = useState<'edited' | 'original' | 'ai'>('edited');
@@ -131,21 +164,86 @@ export const ImageEditStudio: React.FC<{
 
   const containerRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const dragStateRef = useRef<{
-    id: string;
-    startX: number;
-    startY: number;
-    origX: number;
-    origY: number;
-  } | null>(null);
+  const inlineInputRef = useRef<HTMLTextAreaElement>(null);
+  const sampleCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const currentStrokeIdRef = useRef<string | null>(null);
+  const justDraggedRef = useRef<boolean>(false);
+
+  const dragStateRef = useRef<
+    | {
+        mode: 'move';
+        id: string;
+        startX: number;
+        startY: number;
+        origX: number;
+        origY: number;
+        moved: boolean;
+      }
+    | {
+        mode: 'resize';
+        id: string;
+        startX: number;
+        startY: number;
+        origW: number;
+        origH: number;
+      }
+    | null
+  >(null);
 
   useEffect(() => {
     const nextPatches = normalizePatches(payload.patches);
     setPatches(nextPatches);
     setSelectedId(nextPatches[0]?.id || null);
+    setEditingPatchId(null);
     setFilters({ ...DEFAULT_FILTERS, ...(payload.filters || {}) });
     setAiPrompt(payload.aiEditPrompt || '');
   }, [payload]);
+
+  useEffect(() => {
+    if (editingPatchId && inlineInputRef.current) {
+      inlineInputRef.current.focus();
+      inlineInputRef.current.select();
+    }
+  }, [editingPatchId]);
+
+  const displayedBaseImage = viewMode === 'ai' && aiResultUrl ? aiResultUrl : activeSourceUrl;
+
+  // Prepare offscreen canvas for pixel eyedropper directly on the image
+  useEffect(() => {
+    if (!displayedBaseImage) {
+      sampleCanvasRef.current = null;
+      return;
+    }
+    let cancelled = false;
+    const img = new Image();
+    if (!displayedBaseImage.startsWith('data:')) {
+      img.crossOrigin = 'anonymous';
+    }
+    img.onload = () => {
+      if (cancelled) return;
+      try {
+        const w = img.naturalWidth || 1024;
+        const h = img.naturalHeight || 1024;
+        const c = document.createElement('canvas');
+        c.width = w;
+        c.height = h;
+        const ctx = c.getContext('2d');
+        if (ctx) {
+          ctx.drawImage(img, 0, 0, w, h);
+          sampleCanvasRef.current = c;
+        }
+      } catch {
+        sampleCanvasRef.current = null;
+      }
+    };
+    img.onerror = () => {
+      sampleCanvasRef.current = null;
+    };
+    img.src = displayedBaseImage;
+    return () => {
+      cancelled = true;
+    };
+  }, [displayedBaseImage]);
 
   const selectedPatch = useMemo(
     () => patches.find((p) => p.id === selectedId) || null,
@@ -166,23 +264,25 @@ export const ImageEditStudio: React.FC<{
       .join(' ');
   }, [filters]);
 
-  const displayedBaseImage = viewMode === 'ai' && aiResultUrl ? aiResultUrl : activeSourceUrl;
-
   const updatePatch = (id: string, partial: Partial<NormalizedPatch>) => {
     setPatches((prev) => prev.map((p) => (p.id === id ? { ...p, ...partial } : p)));
   };
 
-  const handleAddPatch = () => {
+  const createPatchAt = (xPct: number, yPct: number, defaultText = 'Nouveau texte') => {
+    const width = 34;
+    const height = 9;
+    const clampedX = Math.max(2, Math.min(98 - width, Number((xPct - width / 2).toFixed(1))));
+    const clampedY = Math.max(2, Math.min(98 - height, Number((yPct - height / 2).toFixed(1))));
     const newId = `patch_${Date.now()}`;
     const newPatch: NormalizedPatch = {
       id: newId,
-      x: 20,
-      y: 20,
-      width: 40,
-      height: 10,
-      patchBg: '#0f172a',
+      x: clampedX,
+      y: clampedY,
+      width,
+      height,
+      patchBg: brushColor || '#0f172a',
       blurBackdrop: false,
-      text: 'Nouveau texte',
+      text: defaultText,
       color: '#ffffff',
       fontSizePct: 3.4,
       fontWeight: 'bold',
@@ -191,8 +291,9 @@ export const ImageEditStudio: React.FC<{
     };
     setPatches((prev) => [...prev, newPatch]);
     setSelectedId(newId);
+    setEditingPatchId(newId);
+    setActiveTool('select');
     setViewMode('edited');
-    setActiveTab('patches');
   };
 
   const handleDeletePatch = (id: string) => {
@@ -201,6 +302,9 @@ export const ImageEditStudio: React.FC<{
       if (selectedId === id) {
         setSelectedId(next[0]?.id || null);
       }
+      if (editingPatchId === id) {
+        setEditingPatchId(null);
+      }
       return next;
     });
   };
@@ -208,9 +312,12 @@ export const ImageEditStudio: React.FC<{
   const handleReset = () => {
     const nextPatches = normalizePatches(payload.patches);
     setPatches(nextPatches);
+    setStrokes([]);
     setSelectedId(nextPatches[0]?.id || null);
+    setEditingPatchId(null);
     setFilters({ ...DEFAULT_FILTERS, ...(payload.filters || {}) });
     setViewMode('edited');
+    setActiveTool('select');
   };
 
   const handleLocalFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -227,38 +334,167 @@ export const ImageEditStudio: React.FC<{
     reader.readAsDataURL(file);
   };
 
+  const sampleColorAtPercent = (xPct: number, yPct: number): string | null => {
+    const c = sampleCanvasRef.current;
+    if (!c) return null;
+    const ctx = c.getContext('2d');
+    if (!ctx) return null;
+    try {
+      const px = Math.max(0, Math.min(c.width - 1, Math.round((xPct / 100) * c.width)));
+      const py = Math.max(0, Math.min(c.height - 1, Math.round((yPct / 100) * c.height)));
+      const data = ctx.getImageData(px, py, 1, 1).data;
+      return rgbToHex(data[0], data[1], data[2]);
+    } catch {
+      return null;
+    }
+  };
+
+  const getRelativePercent = (clientX: number, clientY: number): { x: number; y: number } | null => {
+    if (!containerRef.current) return null;
+    const rect = containerRef.current.getBoundingClientRect();
+    if (!rect.width || !rect.height) return null;
+    const x = Math.max(0, Math.min(100, ((clientX - rect.left) / rect.width) * 100));
+    const y = Math.max(0, Math.min(100, ((clientY - rect.top) / rect.height) * 100));
+    return { x, y };
+  };
+
+  const handlePointerDownStage = (e: React.PointerEvent) => {
+    if (viewMode !== 'edited') return;
+    const coords = getRelativePercent(e.clientX, e.clientY);
+    if (!coords) return;
+
+    if (activeTool === 'add-text') {
+      e.preventDefault();
+      createPatchAt(coords.x, coords.y, 'Texte ici');
+      return;
+    }
+
+    if (activeTool === 'eyedropper') {
+      e.preventDefault();
+      const sampled = sampleColorAtPercent(coords.x, coords.y);
+      if (sampled) {
+        setBrushColor(sampled);
+        if (selectedId) {
+          updatePatch(selectedId, { patchBg: sampled });
+        }
+        setSampledFeedback(`Couleur capturée : ${sampled}`);
+        setTimeout(() => setSampledFeedback(null), 2200);
+      } else {
+        setSampledFeedback('Pipette indisponible sur cette source externe.');
+        setTimeout(() => setSampledFeedback(null), 2400);
+      }
+      setActiveTool('select');
+      return;
+    }
+
+    if (activeTool === 'brush') {
+      e.preventDefault();
+      (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+      const strokeId = `stroke_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+      currentStrokeIdRef.current = strokeId;
+      setStrokes((prev) => [
+        ...prev,
+        {
+          id: strokeId,
+          points: [coords],
+          color: brushColor,
+          sizePct: brushSizePct,
+        },
+      ]);
+      return;
+    }
+
+    // Default select tool clicking empty image area commits inline editing
+    setEditingPatchId(null);
+  };
+
   const handlePointerDownPatch = (e: React.PointerEvent, patch: NormalizedPatch) => {
     if (viewMode !== 'edited') return;
+    if (activeTool === 'eyedropper' || activeTool === 'brush') {
+      // Allow sampling or painting straight over the stage coordinates
+      return;
+    }
+    if (editingPatchId === patch.id) {
+      e.stopPropagation();
+      return;
+    }
     e.stopPropagation();
     (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
     setSelectedId(patch.id);
     dragStateRef.current = {
+      mode: 'move',
       id: patch.id,
       startX: e.clientX,
       startY: e.clientY,
       origX: patch.x,
       origY: patch.y,
+      moved: false,
+    };
+  };
+
+  const handlePointerDownResize = (e: React.PointerEvent, patch: NormalizedPatch) => {
+    if (viewMode !== 'edited') return;
+    e.stopPropagation();
+    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+    setSelectedId(patch.id);
+    setEditingPatchId(null);
+    dragStateRef.current = {
+      mode: 'resize',
+      id: patch.id,
+      startX: e.clientX,
+      startY: e.clientY,
+      origW: patch.width,
+      origH: patch.height,
     };
   };
 
   const handlePointerMoveContainer = (e: React.PointerEvent) => {
+    if (activeTool === 'brush' && currentStrokeIdRef.current) {
+      const coords = getRelativePercent(e.clientX, e.clientY);
+      if (!coords) return;
+      const targetId = currentStrokeIdRef.current;
+      setStrokes((prev) =>
+        prev.map((s) => (s.id === targetId ? { ...s, points: [...s.points, coords] } : s))
+      );
+      return;
+    }
+
     const drag = dragStateRef.current;
     if (!drag || !containerRef.current) return;
     const rect = containerRef.current.getBoundingClientRect();
     if (!rect.width || !rect.height) return;
+
     const dxPct = ((e.clientX - drag.startX) / rect.width) * 100;
     const dyPct = ((e.clientY - drag.startY) / rect.height) * 100;
-    setPatches((prev) =>
-      prev.map((p) => {
-        if (p.id !== drag.id) return p;
-        const clampedX = Math.max(0, Math.min(100 - p.width, Number((drag.origX + dxPct).toFixed(1))));
-        const clampedY = Math.max(0, Math.min(100 - p.height, Number((drag.origY + dyPct).toFixed(1))));
-        return { ...p, x: clampedX, y: clampedY };
-      })
-    );
+
+    if (drag.mode === 'move') {
+      if (Math.abs(e.clientX - drag.startX) > 3 || Math.abs(e.clientY - drag.startY) > 3) {
+        drag.moved = true;
+      }
+      setPatches((prev) =>
+        prev.map((p) => {
+          if (p.id !== drag.id) return p;
+          const clampedX = Math.max(0, Math.min(100 - p.width, Number((drag.origX + dxPct).toFixed(1))));
+          const clampedY = Math.max(0, Math.min(100 - p.height, Number((drag.origY + dyPct).toFixed(1))));
+          return { ...p, x: clampedX, y: clampedY };
+        })
+      );
+    } else if (drag.mode === 'resize') {
+      setPatches((prev) =>
+        prev.map((p) => {
+          if (p.id !== drag.id) return p;
+          const nextW = Math.max(6, Math.min(100 - p.x, Number((drag.origW + dxPct).toFixed(1))));
+          const nextH = Math.max(4, Math.min(100 - p.y, Number((drag.origH + dyPct).toFixed(1))));
+          return { ...p, width: nextW, height: nextH };
+        })
+      );
+    }
   };
 
   const handlePointerUpContainer = () => {
+    const drag = dragStateRef.current;
+    justDraggedRef.current = drag?.mode === 'move' ? drag.moved : drag?.mode === 'resize';
+    currentStrokeIdRef.current = null;
     dragStateRef.current = null;
   };
 
@@ -294,7 +530,9 @@ export const ImageEditStudio: React.FC<{
     try {
       const img = await new Promise<HTMLImageElement>((resolve, reject) => {
         const el = new Image();
-        el.crossOrigin = 'anonymous';
+        if (!displayedBaseImage.startsWith('data:')) {
+          el.crossOrigin = 'anonymous';
+        }
         el.onload = () => resolve(el);
         el.onerror = reject;
         el.src = displayedBaseImage;
@@ -315,6 +553,32 @@ export const ImageEditStudio: React.FC<{
       ctx.filter = 'none';
 
       if (viewMode === 'edited') {
+        // Draw direct brush / mask strokes
+        for (const stroke of strokes) {
+          if (!stroke.points.length) continue;
+          ctx.save();
+          ctx.strokeStyle = stroke.color;
+          ctx.fillStyle = stroke.color;
+          ctx.lineCap = 'round';
+          ctx.lineJoin = 'round';
+          const pxWidth = Math.max(2, (stroke.sizePct / 100) * w);
+          ctx.lineWidth = pxWidth;
+          if (stroke.points.length === 1) {
+            ctx.beginPath();
+            ctx.arc((stroke.points[0].x / 100) * w, (stroke.points[0].y / 100) * h, pxWidth / 2, 0, Math.PI * 2);
+            ctx.fill();
+          } else {
+            ctx.beginPath();
+            ctx.moveTo((stroke.points[0].x / 100) * w, (stroke.points[0].y / 100) * h);
+            for (let i = 1; i < stroke.points.length; i++) {
+              ctx.lineTo((stroke.points[i].x / 100) * w, (stroke.points[i].y / 100) * h);
+            }
+            ctx.stroke();
+          }
+          ctx.restore();
+        }
+
+        // Draw text & cover patches
         for (const p of patches) {
           const px = (p.x / 100) * w;
           const py = (p.y / 100) * h;
@@ -377,10 +641,10 @@ export const ImageEditStudio: React.FC<{
   const renderStage = (fullscreenMode = false) => {
     if (!displayedBaseImage) {
       return (
-        <div className="p-8 text-center flex flex-col items-center justify-center gap-3 bg-[#090b12] rounded-xl border border-dashed border-white/15">
+        <div className="p-8 text-center flex flex-col items-center justify-center gap-3 bg-[#090b12] rounded-xl border border-dashed border-white/15 w-full">
           <Upload size={24} className="text-indigo-400" />
           <p className="text-xs sm:text-sm text-gray-300 max-w-sm">
-            Importez ou sélectionnez l’image à modifier pour appliquer automatiquement les retouches demandées.
+            Importez une image pour cliquer, effacer ou modifier du texte directement sur l’image.
           </p>
           <button
             type="button"
@@ -393,49 +657,122 @@ export const ImageEditStudio: React.FC<{
       );
     }
 
+    const stageCursor =
+      fullscreenMode || viewMode !== 'edited'
+        ? 'cursor-default'
+        : activeTool === 'add-text'
+          ? 'cursor-text'
+          : activeTool === 'eyedropper' || activeTool === 'brush'
+            ? 'cursor-crosshair'
+            : 'cursor-default';
+
     return (
       <div
         ref={fullscreenMode ? undefined : containerRef}
+        onPointerDown={fullscreenMode ? undefined : handlePointerDownStage}
         onPointerMove={fullscreenMode ? undefined : handlePointerMoveContainer}
         onPointerUp={fullscreenMode ? undefined : handlePointerUpContainer}
         onPointerCancel={fullscreenMode ? undefined : handlePointerUpContainer}
         className={cn(
-          'relative inline-block w-full select-none overflow-hidden rounded-xl border border-white/10 bg-black shadow-2xl',
-          fullscreenMode ? 'max-h-[75vh] w-auto' : 'max-w-xl'
+          'relative inline-block w-full select-none overflow-hidden rounded-xl border border-white/10 bg-black shadow-2xl touch-none',
+          stageCursor,
+          fullscreenMode ? 'max-h-[75vh] w-auto' : 'max-w-2xl'
         )}
       >
         <img
           src={displayedBaseImage}
           alt="Image éditée"
+          draggable={false}
           onLoad={(e) => {
             const target = e.currentTarget;
             if (target.naturalWidth && target.naturalHeight) {
               setImgDims({ w: target.naturalWidth, h: target.naturalHeight });
             }
           }}
-          className="w-full h-auto block object-contain"
+          className="w-full h-auto block object-contain pointer-events-none"
           style={viewMode === 'edited' ? { filter: filterCss } : undefined}
         />
 
+        {/* Freehand Mask / Brush Layer directly on the image */}
+        {viewMode === 'edited' && strokes.length > 0 && (
+          <svg
+            viewBox="0 0 100 100"
+            preserveAspectRatio="none"
+            className="absolute inset-0 w-full h-full pointer-events-none"
+          >
+            {strokes.map((s) =>
+              s.points.length === 1 ? (
+                <circle
+                  key={s.id}
+                  cx={s.points[0].x}
+                  cy={s.points[0].y}
+                  r={s.sizePct / 2}
+                  fill={s.color}
+                />
+              ) : (
+                <polyline
+                  key={s.id}
+                  fill="none"
+                  stroke={s.color}
+                  strokeWidth={s.sizePct}
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  points={s.points.map((pt) => `${pt.x},${pt.y}`).join(' ')}
+                />
+              )
+            )}
+          </svg>
+        )}
+
+        {/* Direct-on-image Editable Text & Mask Patches */}
         {viewMode === 'edited' &&
           patches.map((patch) => {
             const isSelected = selectedId === patch.id;
+            const isEditingHere = !fullscreenMode && editingPatchId === patch.id;
             const justifyClass =
               patch.align === 'left'
                 ? 'justify-start text-left'
                 : patch.align === 'right'
                   ? 'justify-end text-right'
                   : 'justify-center text-center';
-            // Responsive clamp font size proportional to container
-            const computedFontClamp = `clamp(10px, ${patch.fontSizePct * 0.45}vw, ${Math.max(14, Math.round((patch.fontSizePct / 100) * Math.min(imgDims.h, 520)))}px)`;
+            const computedFontClamp = `clamp(10px, ${patch.fontSizePct * 0.45}vw, ${Math.max(
+              14,
+              Math.round((patch.fontSizePct / 100) * Math.min(imgDims.h, 580))
+            )}px)`;
 
             return (
               <div
                 key={patch.id}
                 onPointerDown={fullscreenMode ? undefined : (e) => handlePointerDownPatch(e, patch)}
+                onDoubleClick={
+                  fullscreenMode
+                    ? undefined
+                    : (e) => {
+                        e.stopPropagation();
+                        setSelectedId(patch.id);
+                        setEditingPatchId(patch.id);
+                      }
+                }
+                onClick={
+                  fullscreenMode
+                    ? undefined
+                    : (e) => {
+                        if (activeTool === 'eyedropper' || activeTool === 'brush') return;
+                        e.stopPropagation();
+                        if (justDraggedRef.current) {
+                          justDraggedRef.current = false;
+                          return;
+                        }
+                        if (isSelected) {
+                          setEditingPatchId(patch.id);
+                        } else {
+                          setSelectedId(patch.id);
+                        }
+                      }
+                }
                 className={cn(
                   'absolute flex items-center px-2 transition-shadow',
-                  !fullscreenMode && 'cursor-grab active:cursor-grabbing',
+                  !fullscreenMode && activeTool === 'select' && !isEditingHere && 'cursor-grab active:cursor-grabbing',
                   justifyClass,
                   isSelected && !fullscreenMode
                     ? 'ring-2 ring-cyan-400 ring-offset-1 ring-offset-black/40 shadow-lg'
@@ -455,9 +792,46 @@ export const ImageEditStudio: React.FC<{
                   lineHeight: 1.15,
                 }}
               >
-                <span className="w-full whitespace-pre-wrap break-words leading-tight">
-                  {patch.text}
-                </span>
+                {isEditingHere ? (
+                  <textarea
+                    ref={inlineInputRef}
+                    value={patch.text}
+                    onChange={(e) => updatePatch(patch.id, { text: e.target.value })}
+                    onPointerDown={(e) => e.stopPropagation()}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Escape') {
+                        setEditingPatchId(null);
+                      }
+                    }}
+                    className={cn(
+                      'w-full h-full bg-transparent outline-none resize-none overflow-hidden leading-tight flex items-center',
+                      patch.align === 'left'
+                        ? 'text-left'
+                        : patch.align === 'right'
+                          ? 'text-right'
+                          : 'text-center'
+                    )}
+                    style={{
+                      color: patch.color,
+                      fontSize: 'inherit',
+                      fontWeight: 'inherit',
+                      lineHeight: 'inherit',
+                    }}
+                  />
+                ) : (
+                  <span className="w-full whitespace-pre-wrap break-words leading-tight pointer-events-none">
+                    {patch.text || (isSelected && !fullscreenMode ? 'Double-cliquez pour écrire' : '')}
+                  </span>
+                )}
+
+                {/* Direct Bottom-Right Resize Handle on the Image */}
+                {isSelected && !fullscreenMode && !isEditingHere && (
+                  <div
+                    onPointerDown={(e) => handlePointerDownResize(e, patch)}
+                    title="Redimensionner directement sur l’image"
+                    className="absolute -bottom-1.5 -right-1.5 w-3.5 h-3.5 rounded-full bg-cyan-400 border-2 border-[#0b0d14] cursor-nwse-resize shadow-md"
+                  />
+                )}
               </div>
             );
           })}
@@ -475,7 +849,7 @@ export const ImageEditStudio: React.FC<{
         className="hidden"
       />
 
-      {/* Top Toolbar */}
+      {/* Top Header */}
       <div className="px-4 py-3 bg-white/[0.03] border-b border-white/10 flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2.5 min-w-0">
           <div className="p-2 rounded-xl bg-cyan-500/15 text-cyan-300 border border-cyan-500/25 shrink-0">
@@ -483,7 +857,7 @@ export const ImageEditStudio: React.FC<{
           </div>
           <div className="min-w-0">
             <h4 className="text-xs sm:text-sm font-semibold text-white truncate">
-              Studio de Retouche Image
+              Tchoumi Studio · Édition Directe sur Image
             </h4>
             {payload.summary && (
               <p className="text-[11px] text-gray-400 truncate">{payload.summary}</p>
@@ -529,20 +903,6 @@ export const ImageEditStudio: React.FC<{
             </div>
           )}
 
-          <button
-            type="button"
-            onClick={() => setShowEditor((prev) => !prev)}
-            className={cn(
-              'flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-medium border transition-colors cursor-pointer',
-              showEditor
-                ? 'bg-indigo-600/25 border-indigo-500/40 text-indigo-200'
-                : 'bg-white/5 border-white/10 text-gray-300 hover:text-white'
-            )}
-          >
-            <SlidersHorizontal size={13} />
-            <span>Éditer</span>
-          </button>
-
           {displayedBaseImage && (
             <>
               <button
@@ -567,324 +927,393 @@ export const ImageEditStudio: React.FC<{
         </div>
       </div>
 
-      {/* Main Content */}
-      <div className="p-4 grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
-        <div className={cn('flex flex-col items-center', showEditor ? 'lg:col-span-7' : 'lg:col-span-12')}>
-          {renderStage(false)}
-          {displayedBaseImage && viewMode === 'edited' && (
-            <p className="mt-2 text-[11px] text-gray-400 flex items-center gap-1.5">
-              <Move size={12} className="text-cyan-400" />
-              <span>Glissez les zones modifiées directement sur l’image pour ajuster leur position.</span>
-            </p>
-          )}
-        </div>
+      {/* Direct On-Image Canvas Tools Bar */}
+      {displayedBaseImage && viewMode === 'edited' && (
+        <div className="px-4 py-2 bg-[#0f131f] border-b border-white/10 flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setActiveTool('select')}
+              className={cn(
+                'flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[11px] font-medium border cursor-pointer transition-colors',
+                activeTool === 'select'
+                  ? 'bg-indigo-600 border-indigo-400 text-white'
+                  : 'bg-white/5 border-white/10 text-gray-300 hover:text-white'
+              )}
+            >
+              <MousePointer2 size={12} />
+              <span>Déplacer / Écrire</span>
+            </button>
 
-        {showEditor && (
-          <div className="lg:col-span-5 rounded-xl bg-white/[0.025] border border-white/10 p-3 space-y-3">
-            {/* Editor Tabs */}
-            <div className="grid grid-cols-3 gap-1 p-1 rounded-lg bg-black/40 border border-white/10 text-[11px]">
+            <button
+              type="button"
+              onClick={() => setActiveTool((t) => (t === 'add-text' ? 'select' : 'add-text'))}
+              className={cn(
+                'flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[11px] font-medium border cursor-pointer transition-colors',
+                activeTool === 'add-text'
+                  ? 'bg-cyan-600 border-cyan-400 text-white'
+                  : 'bg-white/5 border-white/10 text-gray-300 hover:text-white'
+              )}
+            >
+              <Plus size={12} />
+              <span>+ Texte au clic</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setActiveTool((t) => (t === 'eyedropper' ? 'select' : 'eyedropper'))}
+              className={cn(
+                'flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[11px] font-medium border cursor-pointer transition-colors',
+                activeTool === 'eyedropper'
+                  ? 'bg-amber-500 border-amber-300 text-black font-semibold'
+                  : 'bg-white/5 border-white/10 text-gray-300 hover:text-white'
+              )}
+              title="Cliquer sur l’image pour capturer la couleur du fond"
+            >
+              <Pipette size={12} />
+              <span>Pipette fond</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setActiveTool((t) => (t === 'brush' ? 'select' : 'brush'))}
+              className={cn(
+                'flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[11px] font-medium border cursor-pointer transition-colors',
+                activeTool === 'brush'
+                  ? 'bg-emerald-600 border-emerald-400 text-white'
+                  : 'bg-white/5 border-white/10 text-gray-300 hover:text-white'
+              )}
+              title="Peindre / masquer directement sur l’image"
+            >
+              <Paintbrush size={12} />
+              <span>Masquer au pinceau</span>
+            </button>
+
+            {strokes.length > 0 && (
               <button
                 type="button"
-                onClick={() => setActiveTab('patches')}
-                className={cn(
-                  'py-1.5 rounded-md font-medium flex items-center justify-center gap-1 cursor-pointer transition-colors',
-                  activeTab === 'patches' ? 'bg-indigo-600 text-white' : 'text-gray-400 hover:text-white'
-                )}
+                onClick={() => setStrokes((prev) => prev.slice(0, -1))}
+                className="flex items-center gap-1 px-2 py-1.5 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-gray-300 text-[11px] cursor-pointer"
+                title="Annuler le dernier coup de pinceau"
               >
-                <Type size={12} />
-                <span>Zones ({patches.length})</span>
+                <Eraser size={12} />
+                <span>Annuler trait</span>
               </button>
-              <button
-                type="button"
-                onClick={() => setActiveTab('filters')}
-                className={cn(
-                  'py-1.5 rounded-md font-medium flex items-center justify-center gap-1 cursor-pointer transition-colors',
-                  activeTab === 'filters' ? 'bg-indigo-600 text-white' : 'text-gray-400 hover:text-white'
-                )}
-              >
-                <Eye size={12} />
-                <span>Filtres</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setActiveTab('ai')}
-                className={cn(
-                  'py-1.5 rounded-md font-medium flex items-center justify-center gap-1 cursor-pointer transition-colors',
-                  activeTab === 'ai' ? 'bg-cyan-600 text-white' : 'text-gray-400 hover:text-white'
-                )}
-              >
-                <Sparkles size={12} />
-                <span>IA</span>
-              </button>
-            </div>
-
-            {/* Tab 1: Text & Cover Patches */}
-            {activeTab === 'patches' && (
-              <div className="space-y-3">
-                <div className="flex items-center justify-between gap-2">
-                  <button
-                    type="button"
-                    onClick={handleAddPatch}
-                    className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-indigo-600/20 hover:bg-indigo-600/35 text-indigo-200 border border-indigo-500/30 text-[11px] font-semibold cursor-pointer transition-colors"
-                  >
-                    <Plus size={12} />
-                    <span>Ajouter texte / masque</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handleReset}
-                    className="flex items-center gap-1 px-2 py-1.5 rounded-lg bg-white/5 hover:bg-white/10 text-gray-300 text-[11px] cursor-pointer transition-colors"
-                    title="Réinitialiser"
-                  >
-                    <Undo2 size={12} />
-                    <span>Réinitialiser</span>
-                  </button>
-                </div>
-
-                {patches.length > 0 && (
-                  <div className="flex flex-wrap gap-1.5">
-                    {patches.map((p, idx) => (
-                      <button
-                        key={p.id}
-                        type="button"
-                        onClick={() => setSelectedId(p.id)}
-                        className={cn(
-                          'px-2.5 py-1 rounded-lg text-[11px] font-medium border truncate max-w-[140px] cursor-pointer transition-colors',
-                          selectedId === p.id
-                            ? 'bg-cyan-500/20 border-cyan-400/50 text-cyan-200'
-                            : 'bg-white/5 border-white/10 text-gray-400 hover:text-white'
-                        )}
-                      >
-                        #{idx + 1} {p.text || '(Masque)'}
-                      </button>
-                    ))}
-                  </div>
-                )}
-
-                {selectedPatch ? (
-                  <div className="space-y-2.5 pt-2 border-t border-white/10 text-xs">
-                    <div>
-                      <label className="block text-[11px] text-gray-400 mb-1">Nouveau texte</label>
-                      <textarea
-                        rows={2}
-                        value={selectedPatch.text}
-                        onChange={(e) => updatePatch(selectedPatch.id, { text: e.target.value })}
-                        className="w-full px-2.5 py-1.5 rounded-lg bg-black/50 border border-white/15 text-white text-xs outline-none focus:border-indigo-500 resize-none"
-                      />
-                    </div>
-
-                    <div className="grid grid-cols-2 gap-2">
-                      <div>
-                        <label className="block text-[11px] text-gray-400 mb-1">Couleur texte</label>
-                        <div className="flex items-center gap-1.5">
-                          <input
-                            type="color"
-                            value={selectedPatch.color.startsWith('#') ? selectedPatch.color : '#ffffff'}
-                            onChange={(e) => updatePatch(selectedPatch.id, { color: e.target.value })}
-                            className="w-7 h-7 rounded border border-white/15 bg-transparent cursor-pointer"
-                          />
-                          <input
-                            type="text"
-                            value={selectedPatch.color}
-                            onChange={(e) => updatePatch(selectedPatch.id, { color: e.target.value })}
-                            className="w-full px-2 py-1 rounded-md bg-black/50 border border-white/15 text-[11px] text-white font-mono"
-                          />
-                        </div>
-                      </div>
-
-                      <div>
-                        <label className="block text-[11px] text-gray-400 mb-1">Fond du masque</label>
-                        <div className="flex items-center gap-1.5">
-                          <input
-                            type="color"
-                            value={selectedPatch.patchBg.startsWith('#') ? selectedPatch.patchBg : '#0f172a'}
-                            onChange={(e) => updatePatch(selectedPatch.id, { patchBg: e.target.value })}
-                            className="w-7 h-7 rounded border border-white/15 bg-transparent cursor-pointer"
-                          />
-                          <button
-                            type="button"
-                            onClick={() => updatePatch(selectedPatch.id, { patchBg: 'transparent' })}
-                            className="px-2 py-1 rounded-md bg-white/5 hover:bg-white/10 border border-white/10 text-[10px] text-gray-300 cursor-pointer"
-                          >
-                            Transp.
-                          </button>
-                        </div>
-                      </div>
-                    </div>
-
-                    <div className="grid grid-cols-2 gap-2">
-                      <div>
-                        <label className="block text-[10px] text-gray-400">
-                          Largeur ({selectedPatch.width}%)
-                        </label>
-                        <input
-                          type="range"
-                          min={5}
-                          max={100}
-                          value={selectedPatch.width}
-                          onChange={(e) => updatePatch(selectedPatch.id, { width: Number(e.target.value) })}
-                          className="w-full accent-indigo-500"
-                        />
-                      </div>
-                      <div>
-                        <label className="block text-[10px] text-gray-400">
-                          Hauteur ({selectedPatch.height}%)
-                        </label>
-                        <input
-                          type="range"
-                          min={3}
-                          max={60}
-                          value={selectedPatch.height}
-                          onChange={(e) => updatePatch(selectedPatch.id, { height: Number(e.target.value) })}
-                          className="w-full accent-indigo-500"
-                        />
-                      </div>
-                      <div>
-                        <label className="block text-[10px] text-gray-400">
-                          Taille police ({selectedPatch.fontSizePct.toFixed(1)})
-                        </label>
-                        <input
-                          type="range"
-                          min={1.4}
-                          max={12}
-                          step={0.2}
-                          value={selectedPatch.fontSizePct}
-                          onChange={(e) => updatePatch(selectedPatch.id, { fontSizePct: Number(e.target.value) })}
-                          className="w-full accent-indigo-500"
-                        />
-                      </div>
-                      <div>
-                        <label className="block text-[10px] text-gray-400">Alignement</label>
-                        <div className="flex gap-1 mt-0.5">
-                          {(['left', 'center', 'right'] as const).map((align) => (
-                            <button
-                              key={align}
-                              type="button"
-                              onClick={() => updatePatch(selectedPatch.id, { align })}
-                              className={cn(
-                                'flex-1 py-1 rounded text-[10px] border cursor-pointer',
-                                selectedPatch.align === align
-                                  ? 'bg-indigo-600 border-indigo-400 text-white'
-                                  : 'bg-white/5 border-white/10 text-gray-400'
-                              )}
-                            >
-                              {align === 'left' ? 'G' : align === 'center' ? 'C' : 'D'}
-                            </button>
-                          ))}
-                        </div>
-                      </div>
-                    </div>
-
-                    <div className="flex items-center justify-between pt-1">
-                      <label className="flex items-center gap-1.5 text-[11px] text-gray-300 cursor-pointer">
-                        <input
-                          type="checkbox"
-                          checked={selectedPatch.blurBackdrop}
-                          onChange={(e) => updatePatch(selectedPatch.id, { blurBackdrop: e.target.checked })}
-                          className="rounded accent-indigo-500"
-                        />
-                        <span>Flouter l’arrière-plan</span>
-                      </label>
-
-                      <button
-                        type="button"
-                        onClick={() => handleDeletePatch(selectedPatch.id)}
-                        className="flex items-center gap-1 px-2 py-1 rounded-lg bg-red-500/15 hover:bg-red-500/25 text-red-300 text-[11px] cursor-pointer"
-                      >
-                        <Trash2 size={12} />
-                        <span>Supprimer</span>
-                      </button>
-                    </div>
-                  </div>
-                ) : (
-                  <p className="text-[11px] text-gray-400 py-2">
-                    Aucune zone sélectionnée. Cliquez sur « Ajouter texte / masque » pour modifier une information sur l’image.
-                  </p>
-                )}
-              </div>
-            )}
-
-            {/* Tab 2: Filters */}
-            {activeTab === 'filters' && (
-              <div className="space-y-2.5 text-xs">
-                {[
-                  { key: 'brightness' as const, label: 'Luminosité', min: 40, max: 180, unit: '%' },
-                  { key: 'contrast' as const, label: 'Contraste', min: 40, max: 180, unit: '%' },
-                  { key: 'saturate' as const, label: 'Saturation', min: 0, max: 200, unit: '%' },
-                  { key: 'grayscale' as const, label: 'Noir & Blanc', min: 0, max: 100, unit: '%' },
-                  { key: 'sepia' as const, label: 'Sépia', min: 0, max: 100, unit: '%' },
-                  { key: 'blur' as const, label: 'Flou', min: 0, max: 12, unit: 'px' },
-                ].map((item) => (
-                  <div key={item.key}>
-                    <div className="flex justify-between text-[11px] text-gray-300 mb-0.5">
-                      <span>{item.label}</span>
-                      <span className="text-gray-400 tabular-nums">
-                        {filters[item.key]}
-                        {item.unit}
-                      </span>
-                    </div>
-                    <input
-                      type="range"
-                      min={item.min}
-                      max={item.max}
-                      value={filters[item.key]}
-                      onChange={(e) =>
-                        setFilters((prev) => ({ ...prev, [item.key]: Number(e.target.value) }))
-                      }
-                      className="w-full accent-indigo-500"
-                    />
-                  </div>
-                ))}
-                <button
-                  type="button"
-                  onClick={() => setFilters(DEFAULT_FILTERS)}
-                  className="w-full py-1.5 rounded-lg bg-white/5 hover:bg-white/10 text-gray-300 text-[11px] font-medium cursor-pointer"
-                >
-                  Réinitialiser les filtres
-                </button>
-              </div>
-            )}
-
-            {/* Tab 3: Pollinations AI Image-to-Image Transform */}
-            {activeTab === 'ai' && (
-              <div className="space-y-2.5 text-xs">
-                <p className="text-[11px] text-gray-400 leading-relaxed">
-                  Optionnel : régénérez entièrement l’image via Pollinations IA (Kontext) en décrivant la transformation souhaitée.
-                </p>
-                <textarea
-                  rows={3}
-                  value={aiPrompt}
-                  onChange={(e) => setAiPrompt(e.target.value)}
-                  placeholder="Ex: Change le texte en 'OUVERT 24H/24' et rends l'arrière-plan bleu nuit..."
-                  className="w-full px-2.5 py-2 rounded-lg bg-black/50 border border-white/15 text-white text-xs outline-none focus:border-cyan-500 resize-none"
-                />
-                {aiError && (
-                  <div className="p-2 rounded-lg bg-red-500/10 border border-red-500/30 text-red-300 text-[11px] flex items-start gap-1.5">
-                    <AlertCircle size={14} className="shrink-0 mt-0.5" />
-                    <span>{aiError}</span>
-                  </div>
-                )}
-                <button
-                  type="button"
-                  onClick={handleRunAiTransform}
-                  disabled={isAiLoading || !activeSourceUrl || !aiPrompt.trim()}
-                  className="w-full py-2 rounded-xl bg-gradient-to-r from-cyan-600 to-indigo-600 hover:from-cyan-500 hover:to-indigo-500 text-white text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
-                >
-                  {isAiLoading ? (
-                    <>
-                      <RefreshCw size={13} className="animate-spin" />
-                      <span>Transformation IA en cours...</span>
-                    </>
-                  ) : (
-                    <>
-                      <Sparkles size={13} />
-                      <span>Appliquer avec l’IA</span>
-                    </>
-                  )}
-                </button>
-              </div>
             )}
           </div>
+
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => {
+                setShowFiltersBar((s) => !s);
+                setShowAiBar(false);
+              }}
+              className={cn(
+                'flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-medium border cursor-pointer transition-colors',
+                showFiltersBar
+                  ? 'bg-indigo-600/25 border-indigo-400/50 text-indigo-200'
+                  : 'bg-white/5 border-white/10 text-gray-300 hover:text-white'
+              )}
+            >
+              <SlidersHorizontal size={12} />
+              <span>Filtres</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setShowAiBar((s) => !s);
+                setShowFiltersBar(false);
+              }}
+              className={cn(
+                'flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-medium border cursor-pointer transition-colors',
+                showAiBar
+                  ? 'bg-cyan-600/25 border-cyan-400/50 text-cyan-200'
+                  : 'bg-white/5 border-white/10 text-gray-300 hover:text-white'
+              )}
+            >
+              <Sparkles size={12} />
+              <span>Retouche IA</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={handleReset}
+              className="flex items-center gap-1 px-2 py-1.5 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-gray-300 text-[11px] cursor-pointer"
+              title="Tout réinitialiser"
+            >
+              <Undo2 size={12} />
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Optional Brush Settings Strip */}
+      {displayedBaseImage && viewMode === 'edited' && activeTool === 'brush' && (
+        <div className="px-4 py-2 bg-emerald-950/25 border-b border-emerald-500/20 flex flex-wrap items-center gap-4 text-[11px] text-emerald-100">
+          <div className="flex items-center gap-2">
+            <span>Couleur du masque :</span>
+            <input
+              type="color"
+              value={brushColor}
+              onChange={(e) => setBrushColor(e.target.value)}
+              className="w-6 h-6 rounded border border-white/20 bg-transparent cursor-pointer"
+            />
+            <button
+              type="button"
+              onClick={() => setActiveTool('eyedropper')}
+              className="px-2 py-0.5 rounded bg-white/10 hover:bg-white/20 text-[10px] flex items-center gap-1 cursor-pointer"
+            >
+              <Pipette size={10} />
+              <span>Prendre sur l’image</span>
+            </button>
+          </div>
+          <div className="flex items-center gap-2 flex-1 max-w-xs">
+            <span>Épaisseur :</span>
+            <input
+              type="range"
+              min={0.6}
+              max={10}
+              step={0.4}
+              value={brushSizePct}
+              onChange={(e) => setBrushSizePct(Number(e.target.value))}
+              className="flex-1 accent-emerald-400"
+            />
+          </div>
+        </div>
+      )}
+
+      {/* Optional Collapsible Filters Strip */}
+      {showFiltersBar && viewMode === 'edited' && (
+        <div className="px-4 py-2.5 bg-white/[0.02] border-b border-white/10 grid grid-cols-2 sm:grid-cols-4 gap-3 text-[11px]">
+          {[
+            { key: 'brightness' as const, label: 'Luminosité', min: 40, max: 180, unit: '%' },
+            { key: 'contrast' as const, label: 'Contraste', min: 40, max: 180, unit: '%' },
+            { key: 'saturate' as const, label: 'Saturation', min: 0, max: 200, unit: '%' },
+            { key: 'blur' as const, label: 'Flou', min: 0, max: 12, unit: 'px' },
+          ].map((item) => (
+            <div key={item.key}>
+              <div className="flex justify-between text-gray-300 mb-0.5">
+                <span>{item.label}</span>
+                <span className="text-gray-400 tabular-nums">
+                  {filters[item.key]}
+                  {item.unit}
+                </span>
+              </div>
+              <input
+                type="range"
+                min={item.min}
+                max={item.max}
+                value={filters[item.key]}
+                onChange={(e) =>
+                  setFilters((prev) => ({ ...prev, [item.key]: Number(e.target.value) }))
+                }
+                className="w-full accent-indigo-500"
+              />
+            </div>
+          ))}
+        </div>
+      )}
+
+      {/* Optional Collapsible AI Transform Strip */}
+      {showAiBar && (
+        <div className="px-4 py-2.5 bg-cyan-950/20 border-b border-cyan-500/20 space-y-2">
+          <div className="flex flex-col sm:flex-row gap-2">
+            <input
+              type="text"
+              value={aiPrompt}
+              onChange={(e) => setAiPrompt(e.target.value)}
+              placeholder="Ex: Remplace le prix par '15 000 FCFA' et mets un fond bleu nuit..."
+              className="flex-1 px-3 py-1.5 rounded-lg bg-black/50 border border-white/15 text-xs text-white outline-none focus:border-cyan-500"
+            />
+            <button
+              type="button"
+              onClick={handleRunAiTransform}
+              disabled={isAiLoading || !activeSourceUrl || !aiPrompt.trim()}
+              className="px-3.5 py-1.5 rounded-lg bg-gradient-to-r from-cyan-600 to-indigo-600 hover:from-cyan-500 hover:to-indigo-500 text-white text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
+            >
+              {isAiLoading ? <RefreshCw size={12} className="animate-spin" /> : <Sparkles size={12} />}
+              <span>{isAiLoading ? 'Retouche...' : 'Appliquer via IA'}</span>
+            </button>
+          </div>
+          {aiError && (
+            <div className="text-[11px] text-red-300 flex items-center gap-1.5">
+              <AlertCircle size={13} />
+              <span>{aiError}</span>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Primary Center Stage: Direct On-Image Workspace */}
+      <div className="p-4 flex flex-col items-center gap-3">
+        {sampledFeedback && (
+          <div className="px-3 py-1 rounded-lg bg-amber-500/15 border border-amber-400/30 text-amber-200 text-[11px] font-medium">
+            {sampledFeedback}
+          </div>
+        )}
+
+        {activeTool === 'add-text' && (
+          <div className="px-3 py-1 rounded-lg bg-cyan-500/15 border border-cyan-400/30 text-cyan-200 text-[11px]">
+            Cliquez n’importe où directement sur l’image pour placer et écrire votre texte.
+          </div>
+        )}
+
+        {activeTool === 'eyedropper' && (
+          <div className="px-3 py-1 rounded-lg bg-amber-500/15 border border-amber-400/30 text-amber-200 text-[11px]">
+            Cliquez sur une zone de fond de l’image pour copier sa couleur exacte.
+          </div>
+        )}
+
+        {renderStage(false)}
+
+        {/* Compact Floating Micro-Bar for Selected On-Image Zone */}
+        {displayedBaseImage && viewMode === 'edited' && selectedPatch && (
+          <div className="w-full max-w-2xl rounded-xl bg-white/[0.03] border border-white/10 px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="flex items-center gap-1" title="Couleur du texte">
+                <span className="text-gray-400">Texte</span>
+                <input
+                  type="color"
+                  value={selectedPatch.color.startsWith('#') ? selectedPatch.color : '#ffffff'}
+                  onChange={(e) => updatePatch(selectedPatch.id, { color: e.target.value })}
+                  className="w-6 h-6 rounded border border-white/15 bg-transparent cursor-pointer"
+                />
+              </div>
+
+              <div className="flex items-center gap-1" title="Couleur du masque de fond">
+                <span className="text-gray-400">Fond</span>
+                <input
+                  type="color"
+                  value={selectedPatch.patchBg.startsWith('#') ? selectedPatch.patchBg : '#0f172a'}
+                  onChange={(e) => updatePatch(selectedPatch.id, { patchBg: e.target.value })}
+                  className="w-6 h-6 rounded border border-white/15 bg-transparent cursor-pointer"
+                />
+                <button
+                  type="button"
+                  onClick={() => updatePatch(selectedPatch.id, { patchBg: 'transparent' })}
+                  className={cn(
+                    'px-1.5 py-0.5 rounded border text-[10px] cursor-pointer',
+                    selectedPatch.patchBg === 'transparent'
+                      ? 'bg-indigo-600 border-indigo-400 text-white'
+                      : 'bg-white/5 border-white/10 text-gray-300'
+                  )}
+                >
+                  Transp.
+                </button>
+              </div>
+
+              <div className="flex items-center gap-0.5 bg-black/40 border border-white/10 rounded-lg p-0.5">
+                <button
+                  type="button"
+                  onClick={() =>
+                    updatePatch(selectedPatch.id, {
+                      fontSizePct: Math.max(1.2, Number((selectedPatch.fontSizePct - 0.3).toFixed(1))),
+                    })
+                  }
+                  className="p-1 text-gray-300 hover:text-white cursor-pointer"
+                  title="Réduire police"
+                >
+                  <Minus size={11} />
+                </button>
+                <span className="px-1 text-[10px] text-gray-400 tabular-nums">
+                  {selectedPatch.fontSizePct.toFixed(1)}
+                </span>
+                <button
+                  type="button"
+                  onClick={() =>
+                    updatePatch(selectedPatch.id, {
+                      fontSizePct: Math.min(14, Number((selectedPatch.fontSizePct + 0.3).toFixed(1))),
+                    })
+                  }
+                  className="p-1 text-gray-300 hover:text-white cursor-pointer"
+                  title="Agrandir police"
+                >
+                  <Plus size={11} />
+                </button>
+              </div>
+
+              <button
+                type="button"
+                onClick={() =>
+                  updatePatch(selectedPatch.id, {
+                    fontWeight: selectedPatch.fontWeight === 'bold' || selectedPatch.fontWeight === 'black' ? 'normal' : 'bold',
+                  })
+                }
+                className={cn(
+                  'p-1.5 rounded-lg border cursor-pointer',
+                  selectedPatch.fontWeight === 'bold' || selectedPatch.fontWeight === 'black'
+                    ? 'bg-indigo-600 border-indigo-400 text-white'
+                    : 'bg-white/5 border-white/10 text-gray-300'
+                )}
+                title="Gras"
+              >
+                <Bold size={11} />
+              </button>
+
+              <div className="flex items-center bg-black/40 border border-white/10 rounded-lg p-0.5">
+                {(
+                  [
+                    { key: 'left', Icon: AlignLeft },
+                    { key: 'center', Icon: AlignCenter },
+                    { key: 'right', Icon: AlignRight },
+                  ] as const
+                ).map(({ key, Icon }) => (
+                  <button
+                    key={key}
+                    type="button"
+                    onClick={() => updatePatch(selectedPatch.id, { align: key })}
+                    className={cn(
+                      'p-1 rounded cursor-pointer',
+                      selectedPatch.align === key ? 'bg-indigo-600 text-white' : 'text-gray-400 hover:text-white'
+                    )}
+                  >
+                    <Icon size={11} />
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="flex items-center gap-1.5">
+              {editingPatchId === selectedPatch.id ? (
+                <button
+                  type="button"
+                  onClick={() => setEditingPatchId(null)}
+                  className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-semibold cursor-pointer"
+                >
+                  <Check size={12} />
+                  <span>Valider texte</span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setEditingPatchId(selectedPatch.id)}
+                  className="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/15 text-white cursor-pointer"
+                >
+                  Modifier texte
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={() => handleDeletePatch(selectedPatch.id)}
+                className="p-1.5 rounded-lg bg-red-500/15 hover:bg-red-500/25 text-red-300 cursor-pointer"
+                title="Supprimer cette zone"
+              >
+                <Trash2 size={12} />
+              </button>
+            </div>
+          </div>
+        )}
+
+        {displayedBaseImage && viewMode === 'edited' && (
+          <p className="text-[11px] text-gray-400 flex items-center gap-1.5 text-center">
+            <Move size={12} className="text-cyan-400 shrink-0" />
+            <span>
+              Double-cliquez sur un texte pour taper directement sur l’image, glissez pour déplacer, ou utilisez la poignée cyan pour redimensionner.
+            </span>
+          </p>
         )}
       </div>
 

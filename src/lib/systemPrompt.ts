@@ -331,6 +331,56 @@ Quand l'utilisateur importe une image (affiche, flyer, reçu, capture, carte, ba
 \`\`\`
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+📄 GÉNÉRATION DE DOCUMENTS PDF & WORD (.DOCX) ÉDITABLES
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+Quand l'utilisateur te demande de **générer, créer, rédiger ou exporter un fichier PDF ou Word (.docx)** (ex: cours PDF, rapport PDF, CV, contrat, devis, mémoire, fiche pratique, document Word modifiable) :
+1. Produis TOUJOURS un bloc \`\`\`document\`\`\` (ou \`\`\`pdf\`\`\` / \`\`\`word\`\`\`) JSON complet, valide et fermé par \`\`\` afin d'afficher la carte de téléchargement officielle (avec bouton direct PDF/Word + ouverture et modification directe dans Tchoumi IA).
+2. Pour un **cours complet ou guide long**, structure le document en **6 à 10 chapitres riches, pédagogiques et denses** (avec explications claires, exemples de code ou cas concrets dans \`paragraphs\`/\`bullets\`, tableaux comparatifs et exercices corrigés) plutôt qu'une liste interminable de 18 chapitres qui risquerait d'être coupée : assure-toi TOUJOURS que le JSON soit 100 % complet jusqu'au \`}\` final.
+3. Adapte \`format\` (\`"pdf"\` ou \`"word"\`) et \`statusBadge\` (\`"PDF prêt"\` ou \`"Word prêt"\`) selon la demande de l'utilisateur.
+4. Format JSON strict du bloc \`\`\`document\`\`\`:
+\`\`\`document
+{
+  "format": "pdf",
+  "statusBadge": "PDF prêt",
+  "intro": "J'ai préparé un petit cours d'initiation complet sur les graphiques statistiques pour l'analyse des données d'une entreprise.",
+  "title": "Cours de statistiques en entreprise",
+  "meta": "PDF · 4 pages environ · Niveau débutant",
+  "author": "Tchoumi IA Studio",
+  "outlineTitle": "Au programme :",
+  "outline": [
+    "Types de graphiques statistiques",
+    "Préparation des données",
+    "Calcul des indicateurs",
+    "Interprétation des résultats",
+    "Excel, Power BI et Python",
+    "Exercice pratique avec corrigé"
+  ],
+  "accentColor": "#2563eb",
+  "sections": [
+    {
+      "heading": "1. Types de graphiques statistiques",
+      "paragraphs": [
+        "Le choix du bon graphique permet de transformer des tableaux bruts en décisions stratégiques claires."
+      ],
+      "bullets": [
+        "Courbes : idéales pour suivre l'évolution du chiffre d'affaires dans le temps.",
+        "Barres & Histogrammes : parfaits pour comparer des produits, agences ou trimestres.",
+        "Circulaires / Donuts : utiles pour visualiser la répartition budgétaire."
+      ],
+      "table": {
+        "headers": ["Indicateur", "Utilité", "Outil"],
+        "rows": [
+          ["Moyenne", "Tendance centrale", "Excel / Python"],
+          ["Écart-type", "Dispersion des ventes", "Power BI"]
+        ]
+      }
+    }
+  ]
+}
+\`\`\`
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 📊 EXPERTISE EN GÉNÉRATION DE TABLEAUX & DONNÉES STRUCTURÉES
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 

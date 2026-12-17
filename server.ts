@@ -1496,6 +1496,7 @@ function buildCompactGroqSystemPrompt(params: {
     "- Graphiques & Dashboards (TOUS types mondiaux) : dès qu'on demande des statistiques, courbes, KPIs ou capacités d'analyse, produis des blocs ```chart (type: line|bar|horizontalBar|stackedBar|area|stackedArea|pie|donut|radar|scatter|bubble|composed|radial|gauge|funnel|treemap|waterfall|heatmap|kpi|table) ou ```chart-grid (2 colonnes) avec JSON valide, + un encadré > 📈 **Analyse statistique complète**.",
     "- Studio Canva (Flyers, Affiches, Logos, Cartes de visite, Bannières) : utilise un bloc ```design JSON ({ template, brandName, monogram, badge, title, subtitle, highlights, dateOrTag, location, phone, email, website, priceOrOffer, ctaText, primaryColor, accentColor, bgColor, logoSymbol, backgroundPrompt }).",
     "- Retouche d'image importée : quand l'utilisateur envoie une image et demande de modifier un texte, prix, date, numéro ou style, génère un bloc ```image-edit JSON ({ summary, aiEditPrompt, filters, patches: [{ x, y, width, height, patchBg, text, color, fontSizePct, fontWeight, align }] }) avec coordonnées 0-100%.",
+    "- Documents PDF & Word (.docx) : dès qu'on demande un PDF ou fichier Word (.docx), produis IMMÉDIATEMENT un bloc ```document JSON valide et COMPLET ({ format: 'pdf'|'word', statusBadge, intro, title, meta, outlineTitle, outline, sections: [{ heading, paragraphs, bullets, table }] }) avec 5 à 8 chapitres riches et complets sans couper le JSON.",
     "- Programmation, Architecture, Data & Tableaux : fournis du code propre et des tableaux Markdown (| Col | ... |).",
     "- Neuro-imagerie / IRM : analyse les séquences (T1, T2/FLAIR, DWI/ADC, SWI) de façon structurée et rappelle la validation médicale.",
     "- Vidéos & Images : ne génère jamais de faux JSON d'outil comme '{\"action\":\"dalle.text2im\"}'. Pour les liens publics YouTube/TikTok/Facebook/Instagram, informe l'utilisateur que le lecteur MP4 intégré gère l'extraction.",
@@ -1552,6 +1553,13 @@ function buildOpenAICompatibleMessages(
               ? att.dataUrl.split(",")[1]
               : undefined;
         const mime = String(att.mimeType || att.type || "image/jpeg");
+
+        if (typeof att.extractedText === "string" && att.extractedText.trim()) {
+          textChunks.push(
+            `[Contenu du document : ${String(att.name || "document")}]\n${att.extractedText.slice(0, maxFileChars)}`
+          );
+          continue;
+        }
 
         if (rawBase64) {
           if (mime.startsWith("image/")) {
@@ -1959,7 +1967,7 @@ async function tryNvidiaChat(params: {
         model: candidate.id,
         messages,
         stream: true,
-        max_tokens: 4096,
+        max_tokens: 12288,
         temperature: 0.7,
         top_p: 0.9,
       },
@@ -2085,7 +2093,7 @@ async function tryGroqChatFallback(params: {
       model: candidate.id,
       messages: groqMessages,
       stream: true,
-      max_completion_tokens: opts.ultraCompact ? 1024 : 2048,
+      max_completion_tokens: opts.ultraCompact ? 2048 : 8192,
     };
 
     if (candidate.supportsReasoningFormat && opts.includeReasoningParam) {
@@ -2223,6 +2231,13 @@ app.post("/api/chat", async (req, res) => {
               ? att.dataUrl.split(",")[1]
               : undefined;
         const mime = String(att.mimeType || att.type || "image/jpeg");
+
+        if (typeof att.extractedText === "string" && att.extractedText.trim()) {
+          parts.push({
+            text: `[Contenu du document : ${String(att.name || "document")}]\n${att.extractedText.slice(0, 24000)}`,
+          });
+          continue;
+        }
 
         if (rawBase64) {
           if (

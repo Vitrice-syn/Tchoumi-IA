@@ -14,6 +14,8 @@ export interface Attachment {
   dataUrl: string;
   base64?: string;
   mimeType?: string;
+  extractedText?: string;
+  parsedDoc?: any;
 }
 
 export interface Message {

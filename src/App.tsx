@@ -772,13 +772,23 @@ export default function App() {
       !normalizedPrompt.toLowerCase().startsWith('/imagine') &&
       /(flyer|affiche|poster|logo|carte\s+de\s+visite|banni[eè]re|d[eé]pliant|canva|miniature|catalogue|menu\s+restaurant)/i.test(normalizedPrompt);
 
+    const isImageEditRequest =
+      Boolean(hasImageAttachment) &&
+      /(modifi|chang|remplac|corrig|met[st]?\s*[àa]\s*jour|retouch|supprim|ajoute|efface|enl[eè]ve|edit|update|replace|fix)/i.test(normalizedPrompt);
+
+    const showHalftoneDesignLoader = isCanvaDesignRequest || isImageEditRequest;
+
+    const isDocumentRequest =
+      /(pdf|word|\.docx?|cours\s+pdf|document\s+word|fichier\s+word|fichier\s+pdf|exporter\s+en\s+pdf|exporter\s+en\s+word)/i.test(normalizedPrompt);
+
     const isDirectImageRequest =
       !socialVideoMatch &&
       !isDirectVideoRequest &&
       !hasImageAttachment &&
       !isCreatorPhotoQuery &&
       !isQuestionAboutMedia &&
-      !isCanvaDesignRequest && (
+      !isCanvaDesignRequest &&
+      !isDocumentRequest && (
         normalizedPrompt.toLowerCase().startsWith('/image') ||
         normalizedPrompt.toLowerCase().startsWith('/imagine') ||
         /(g[eéèê]n[eéèê]r|cr[eéèê]|dessin|pein|illustr|fai[st]|faire|produi|r[eé]alis|rend|montr|donn|imagin|veux|souhait|draw|paint|generat|creat|make|design|show).*(image|dessin|illustration|visuel|portrait|photo|tableau d'art|peinture|picture|artwork|avatar|wallpaper|fond d'[eé]cran)/i.test(normalizedPrompt) ||
@@ -824,7 +834,7 @@ export default function App() {
       role: 'assistant',
       content: '',
       timestamp: Date.now(),
-      ...(isDirectImageRequest
+      ...(isDirectImageRequest || showHalftoneDesignLoader
         ? { mediaGenerating: 'image' as const, mediaProgress: 4 }
         : (isDirectVideoRequest && hasProVideoAccess) || socialVideoMatch
           ? { mediaGenerating: 'video' as const, mediaProgress: 4 }
@@ -915,25 +925,49 @@ export default function App() {
         }
 
         // Stream response via server-side /api/chat SSE endpoint
-        const streamResult = await callGeminiStream(
-          updatedMessages,
-          effectiveModelId,
-          (chunkText, chunkThoughts) => {
-            latestStreamedText = chunkText;
-            latestStreamedThoughts = chunkThoughts || "";
-            const streamingAssistantMsg: Message = {
-              ...assistantMessage,
-              mediaGenerating: undefined,
-              mediaProgress: undefined,
-              content: chunkText,
-              ...(chunkThoughts ? { thoughts: chunkThoughts } : {}),
-            };
-            updateLocalMessages(currentChatId!, [...updatedMessages, streamingAssistantMsg]);
-          },
-          abortControllerRef.current?.signal,
-          effectiveCustomInstructions,
-          workspaceContextText
-        );
+        let designProgressTimer: number | null = null;
+        if (showHalftoneDesignLoader) {
+          const startedAt = Date.now();
+          designProgressTimer = window.setInterval(() => {
+            const elapsed = Date.now() - startedAt;
+            const pct = Math.min(94, Math.max(5, Math.round(95 * (1 - Math.exp(-elapsed / 3800)))));
+            updateMediaProgress(pct);
+          }, 220);
+        }
+
+        let streamResult: { text: string; thoughts: string };
+        try {
+          streamResult = await callGeminiStream(
+            updatedMessages,
+            effectiveModelId,
+            (chunkText, chunkThoughts) => {
+              latestStreamedText = chunkText;
+              latestStreamedThoughts = chunkThoughts || "";
+              if (showHalftoneDesignLoader) {
+                return;
+              }
+              const streamingAssistantMsg: Message = {
+                ...assistantMessage,
+                mediaGenerating: undefined,
+                mediaProgress: undefined,
+                content: chunkText,
+                ...(chunkThoughts ? { thoughts: chunkThoughts } : {}),
+              };
+              updateLocalMessages(currentChatId!, [...updatedMessages, streamingAssistantMsg]);
+            },
+            abortControllerRef.current?.signal,
+            effectiveCustomInstructions,
+            workspaceContextText
+          );
+        } finally {
+          if (designProgressTimer !== null) {
+            window.clearInterval(designProgressTimer);
+          }
+        }
+
+        if (showHalftoneDesignLoader) {
+          updateMediaProgress(100);
+        }
 
         responseContent = streamResult.text;
         responseThoughts = streamResult.thoughts;

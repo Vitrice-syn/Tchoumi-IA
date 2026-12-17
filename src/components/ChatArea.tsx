@@ -30,6 +30,7 @@ import {
 import { doc, setDoc, deleteDoc, collection, onSnapshot } from 'firebase/firestore';
 import { SubscriptionRequestModal } from './SubscriptionRequestModal';
 import { FounderAdminDashboard, ProUserRecord, RegisteredUserRecord } from './FounderAdminDashboard';
+import { parseDocxArrayBuffer } from '../lib/documentUtils';
 
 interface ChatAreaProps {
   messages: Message[];
@@ -672,9 +673,38 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
       const attachmentsData: Attachment[] = await Promise.all(
         attachedFiles.map(file => {
           return new Promise<Attachment>((resolve) => {
-            const isTextData = file.name.endsWith('.csv') || file.name.endsWith('.json') || file.name.endsWith('.tsv') || file.name.endsWith('.txt');
-            
-            if (isTextData) {
+            const lowerName = file.name.toLowerCase();
+            const isTextData = lowerName.endsWith('.csv') || lowerName.endsWith('.json') || lowerName.endsWith('.tsv') || lowerName.endsWith('.txt') || lowerName.endsWith('.md');
+            const isDocx = lowerName.endsWith('.docx');
+
+            if (isDocx) {
+              const reader = new FileReader();
+              reader.onload = async () => {
+                const dataUrl = reader.result as string;
+                try {
+                  const arrBuf = await file.arrayBuffer();
+                  const parsed = await parseDocxArrayBuffer(arrBuf, file.name);
+                  resolve({
+                    name: file.name,
+                    type: file.type || 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+                    size: file.size,
+                    dataUrl,
+                    mimeType: file.type || 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+                    extractedText: parsed.rawText.slice(0, 24000),
+                    parsedDoc: parsed.payload,
+                  });
+                } catch {
+                  resolve({
+                    name: file.name,
+                    type: file.type || 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+                    size: file.size,
+                    dataUrl,
+                    mimeType: file.type || 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+                  });
+                }
+              };
+              reader.readAsDataURL(file);
+            } else if (isTextData) {
               const textReader = new FileReader();
               textReader.onload = () => {
                 const text = textReader.result as string;
@@ -684,6 +714,7 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                   size: file.size,
                   dataUrl: `data:text/plain;base64,${btoa(unescape(encodeURIComponent(text)))}`,
                   mimeType: 'text/plain',
+                  extractedText: text.slice(0, 24000),
                 });
               };
               textReader.readAsText(file);
