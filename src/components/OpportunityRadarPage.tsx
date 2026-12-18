@@ -16,6 +16,7 @@ import {
   Sparkles,
   ArrowLeft,
   Crown,
+  ChevronDown,
 } from 'lucide-react';
 import {
   CAMEROON_ZONES,
@@ -254,84 +255,84 @@ export const OpportunityRadarPage: React.FC<OpportunityRadarPageProps> = ({
   };
 
   return (
-    <div className="flex-1 overflow-y-auto bg-[#0b0c10] text-white scrollbar-thin scrollbar-thumb-white/10">
-      <div className="max-w-4xl mx-auto px-4 sm:px-8 py-6 sm:py-8 space-y-7">
-        {/* Top Navigation Row (Full Page, No Modal Chrome) */}
-        <header className="pb-4 border-b border-white/[0.08] flex flex-wrap items-center justify-between gap-4">
-          <div className="flex items-center gap-3 min-w-0">
-            <Globe size={20} className="text-blue-400 shrink-0" />
-            <div className="min-w-0">
-              <h1 className="text-lg sm:text-xl font-semibold text-white tracking-tight truncate">
-                Tchoumi Radar Cameroun
-              </h1>
-              <p className="text-xs text-slate-400 truncate">
-                Emplois réels, profils employeurs & prospection clients par zone
-              </p>
+    <div className="radar-sharp flex-1 min-h-0 overflow-y-auto overflow-x-hidden bg-[#0b0c10] text-white scrollbar-thin scrollbar-thumb-white/10">
+      <div className="max-w-4xl mx-auto px-3.5 sm:px-8 py-4 sm:py-8 space-y-5 sm:space-y-7">
+        {/* Top Navigation Row (Full Page, Mobile-Responsive, Sharp Edges) */}
+        <header className="pb-4 border-b border-white/[0.08] flex flex-col gap-3.5">
+          <div className="flex items-start sm:items-center justify-between gap-3">
+            <div className="flex items-start sm:items-center gap-2.5 sm:gap-3 min-w-0 flex-1">
+              <Globe size={20} className="text-blue-400 shrink-0 mt-0.5 sm:mt-0" />
+              <div className="min-w-0">
+                <h1 className="text-base sm:text-xl font-semibold text-white tracking-tight truncate">
+                  Tchoumi Radar Cameroun
+                </h1>
+                <p className="text-xs text-slate-400 line-clamp-2 sm:truncate">
+                  Emplois réels, profils employeurs & prospection clients par zone
+                </p>
+              </div>
             </div>
-          </div>
-
-          <div className="flex items-center gap-3 flex-wrap">
-            <nav
-              aria-label="Sections du Radar"
-              className="flex items-center gap-1 p-1 bg-[#14161f] rounded-lg"
-            >
-              <button
-                type="button"
-                onClick={() => setActiveTab('jobs')}
-                className={`px-3 py-1.5 rounded-md text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer flex items-center gap-1.5 ${
-                  activeTab === 'jobs' ? 'bg-white/12 text-white' : 'text-slate-400 hover:text-white'
-                }`}
-              >
-                <Briefcase size={13} />
-                <span>Emplois & Employeurs</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setActiveTab('leads')}
-                className={`px-3 py-1.5 rounded-md text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer flex items-center gap-1.5 ${
-                  activeTab === 'leads' ? 'bg-white/12 text-white' : 'text-slate-400 hover:text-white'
-                }`}
-              >
-                <Users size={13} />
-                <span>Radar Clients & Réseaux</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setActiveTab('profile')}
-                className={`px-3 py-1.5 rounded-md text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer flex items-center gap-1.5 ${
-                  activeTab === 'profile' ? 'bg-white/12 text-white' : 'text-slate-400 hover:text-white'
-                }`}
-              >
-                <UserCheck size={13} />
-                <span>Mon Profil & Favoris</span>
-              </button>
-            </nav>
 
             <button
               type="button"
               onClick={onBackToChat}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium text-slate-300 hover:text-white hover:bg-white/[0.06] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-3 py-2 sm:py-1.5 rounded-none bg-white/[0.04] sm:bg-transparent text-xs font-medium text-slate-200 hover:text-white hover:bg-white/[0.08] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
               <ArrowLeft size={14} />
               <span>Discussion</span>
             </button>
           </div>
+
+          <nav
+            aria-label="Sections du Radar"
+            className="w-full sm:w-fit grid grid-cols-3 sm:flex sm:items-center gap-1 p-1 bg-[#14161f] rounded-none"
+          >
+            <button
+              type="button"
+              onClick={() => setActiveTab('jobs')}
+              className={`min-h-[44px] sm:min-h-0 px-2 sm:px-3 py-2 sm:py-1.5 rounded-none text-[11px] sm:text-xs font-medium leading-tight transition-colors cursor-pointer flex flex-col sm:flex-row items-center justify-center text-center gap-1 sm:gap-1.5 sm:whitespace-nowrap ${
+                activeTab === 'jobs' ? 'bg-white/12 text-white' : 'text-slate-400 hover:text-white'
+              }`}
+            >
+              <Briefcase size={13} className="shrink-0" />
+              <span>Emplois & Employeurs</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('leads')}
+              className={`min-h-[44px] sm:min-h-0 px-2 sm:px-3 py-2 sm:py-1.5 rounded-none text-[11px] sm:text-xs font-medium leading-tight transition-colors cursor-pointer flex flex-col sm:flex-row items-center justify-center text-center gap-1 sm:gap-1.5 sm:whitespace-nowrap ${
+                activeTab === 'leads' ? 'bg-white/12 text-white' : 'text-slate-400 hover:text-white'
+              }`}
+            >
+              <Users size={13} className="shrink-0" />
+              <span>Radar Clients & Réseaux</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('profile')}
+              className={`min-h-[44px] sm:min-h-0 px-2 sm:px-3 py-2 sm:py-1.5 rounded-none text-[11px] sm:text-xs font-medium leading-tight transition-colors cursor-pointer flex flex-col sm:flex-row items-center justify-center text-center gap-1 sm:gap-1.5 sm:whitespace-nowrap ${
+                activeTab === 'profile' ? 'bg-white/12 text-white' : 'text-slate-400 hover:text-white'
+              }`}
+            >
+              <UserCheck size={13} className="shrink-0" />
+              <span>Mon Profil & Favoris</span>
+            </button>
+          </nav>
         </header>
 
         {/* Tab 1: Jobs & Employers Search Form */}
         {activeTab === 'jobs' && (
           <div className="space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div>
-                <h2 className="text-base font-semibold text-white">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="min-w-0">
+                <h2 className="text-[15px] sm:text-base font-semibold text-white">
                   Moteur de recherche d’emplois & profils employeurs
                 </h2>
-                <p className="text-xs sm:text-sm text-slate-400 mt-0.5">
+                <p className="text-xs sm:text-sm text-slate-400 mt-0.5 leading-relaxed">
                   {profile.headline
                     ? `Profil actif : ${profile.fullName || 'Candidat'} · ${profile.headline}`
                     : 'Renseignez un poste ci-dessous ou configurez votre profil dans l’onglet Mon Profil.'}
                 </p>
-                <p className="text-xs mt-1 text-slate-400 tabular-nums">
+                <p className="text-xs mt-1 text-slate-400 tabular-nums leading-relaxed">
                   {hasProJobAccess ? (
                     <span className="text-emerald-400 font-medium">
                       Plan Pro actif · Recherches d’emploi illimitées
@@ -366,11 +367,11 @@ export const OpportunityRadarPage: React.FC<OpportunityRadarPageProps> = ({
                 </p>
               </div>
 
-              <div className="flex items-center gap-1 p-1 bg-[#14161f] rounded-lg">
+              <div className="w-full sm:w-auto grid grid-cols-2 sm:flex items-center gap-1 p-1 bg-[#14161f] rounded-none shrink-0">
                 <button
                   type="button"
                   onClick={() => setJobSearchType('jobs')}
-                  className={`px-3 py-1.5 rounded-md text-xs font-medium whitespace-nowrap cursor-pointer ${
+                  className={`min-h-[40px] sm:min-h-0 px-3 py-2 sm:py-1.5 rounded-none text-xs font-medium text-center whitespace-nowrap cursor-pointer ${
                     jobSearchType === 'jobs'
                       ? 'bg-[#2563eb] text-white'
                       : 'text-slate-400 hover:text-white'
@@ -381,7 +382,7 @@ export const OpportunityRadarPage: React.FC<OpportunityRadarPageProps> = ({
                 <button
                   type="button"
                   onClick={() => setJobSearchType('opportunities')}
-                  className={`px-3 py-1.5 rounded-md text-xs font-medium whitespace-nowrap cursor-pointer ${
+                  className={`min-h-[40px] sm:min-h-0 px-3 py-2 sm:py-1.5 rounded-none text-xs font-medium text-center whitespace-nowrap cursor-pointer ${
                     jobSearchType === 'opportunities'
                       ? 'bg-[#2563eb] text-white'
                       : 'text-slate-400 hover:text-white'
@@ -407,23 +408,29 @@ export const OpportunityRadarPage: React.FC<OpportunityRadarPageProps> = ({
                     }
                   }}
                   placeholder="Ex: Ingénieur logiciel, Développeur IA, Data Analyst..."
-                  className="w-full px-3.5 py-2.5 rounded-xl bg-[#151821] text-sm text-white placeholder:text-slate-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
+                  className="w-full min-h-[44px] px-3.5 py-2.5 rounded-none bg-[#151821] text-base sm:text-sm text-white placeholder:text-slate-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
                 />
               </div>
 
               <div className="md:col-span-4">
                 <label className="block text-xs text-slate-400 mb-1.5">Zone au Cameroun</label>
-                <select
-                  value={jobZone}
-                  onChange={(e) => setJobZone(e.target.value)}
-                  className="w-full px-3.5 py-2.5 rounded-xl bg-[#151821] text-sm text-white focus:outline-none focus:ring-1 focus:ring-blue-500"
-                >
-                  {CAMEROON_ZONES.map((z) => (
-                    <option key={z} value={z} className="bg-[#151821] text-white">
-                      {z}
-                    </option>
-                  ))}
-                </select>
+                <div className="relative">
+                  <select
+                    value={jobZone}
+                    onChange={(e) => setJobZone(e.target.value)}
+                    className="w-full min-h-[44px] pl-3.5 pr-9 py-2.5 rounded-none appearance-none bg-[#151821] text-base sm:text-sm text-white focus:outline-none focus:ring-1 focus:ring-blue-500"
+                  >
+                    {CAMEROON_ZONES.map((z) => (
+                      <option key={z} value={z} className="bg-[#151821] text-white">
+                        {z}
+                      </option>
+                    ))}
+                  </select>
+                  <ChevronDown
+                    size={15}
+                    className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-slate-400"
+                  />
+                </div>
               </div>
 
               <div className="md:col-span-2 flex items-end">
@@ -431,7 +438,7 @@ export const OpportunityRadarPage: React.FC<OpportunityRadarPageProps> = ({
                   type="button"
                   disabled={isSearching}
                   onClick={() => void runLiveSearch(jobSearchType)}
-                  className="w-full py-2.5 px-4 rounded-xl bg-[#2563eb] hover:bg-[#3b82f6] disabled:opacity-50 text-white text-sm font-semibold flex items-center justify-center gap-2 transition-colors whitespace-nowrap cursor-pointer"
+                  className="w-full min-h-[44px] py-2.5 px-4 rounded-none bg-[#2563eb] hover:bg-[#3b82f6] disabled:opacity-50 text-white text-sm font-semibold flex items-center justify-center gap-2 transition-colors whitespace-nowrap cursor-pointer"
                 >
                   {isSearching ? <Loader2 size={16} className="animate-spin" /> : <Search size={16} />}
                   <span>Rechercher</span>
@@ -454,14 +461,14 @@ export const OpportunityRadarPage: React.FC<OpportunityRadarPageProps> = ({
             </div>
 
             {profile.products.length > 0 && (
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="text-xs text-slate-400">Vos produits enregistrés :</span>
+              <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+                <span className="text-xs text-slate-400 w-full sm:w-auto">Vos produits enregistrés :</span>
                 {profile.products.map((prod) => (
                   <button
                     key={prod.id}
                     type="button"
                     onClick={() => handleSelectPresetProduct(prod.id)}
-                    className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                    className={`min-h-[36px] sm:min-h-0 px-3 py-1.5 rounded-none text-xs font-medium transition-colors cursor-pointer max-w-full truncate ${
                       selectedProductId === prod.id
                         ? 'bg-emerald-500/20 text-emerald-200'
                         : 'bg-[#151821] text-slate-300 hover:bg-white/[0.08]'
@@ -483,7 +490,7 @@ export const OpportunityRadarPage: React.FC<OpportunityRadarPageProps> = ({
                   value={leadProductName}
                   onChange={(e) => setLeadProductName(e.target.value)}
                   placeholder="Ex: Kits solaires, Logiciel de gestion, Cosmétiques..."
-                  className="w-full px-3.5 py-2.5 rounded-xl bg-[#151821] text-sm text-white placeholder:text-slate-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
+                  className="w-full min-h-[44px] px-3.5 py-2.5 rounded-none bg-[#151821] text-base sm:text-sm text-white placeholder:text-slate-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
                 />
               </div>
 
@@ -494,23 +501,29 @@ export const OpportunityRadarPage: React.FC<OpportunityRadarPageProps> = ({
                   value={leadProductPrice}
                   onChange={(e) => setLeadProductPrice(e.target.value)}
                   placeholder="Ex: 25 000 FCFA"
-                  className="w-full px-3.5 py-2.5 rounded-xl bg-[#151821] text-sm text-white placeholder:text-slate-500 focus:outline-none focus:ring-1 focus:ring-blue-500 tabular-nums"
+                  className="w-full min-h-[44px] px-3.5 py-2.5 rounded-none bg-[#151821] text-base sm:text-sm text-white placeholder:text-slate-500 focus:outline-none focus:ring-1 focus:ring-blue-500 tabular-nums"
                 />
               </div>
 
               <div className="md:col-span-4">
                 <label className="block text-xs text-slate-400 mb-1.5">Zone ciblée</label>
-                <select
-                  value={leadZone}
-                  onChange={(e) => setLeadZone(e.target.value)}
-                  className="w-full px-3.5 py-2.5 rounded-xl bg-[#151821] text-sm text-white focus:outline-none focus:ring-1 focus:ring-blue-500"
-                >
-                  {CAMEROON_ZONES.map((z) => (
-                    <option key={z} value={z} className="bg-[#151821] text-white">
-                      {z}
-                    </option>
-                  ))}
-                </select>
+                <div className="relative">
+                  <select
+                    value={leadZone}
+                    onChange={(e) => setLeadZone(e.target.value)}
+                    className="w-full min-h-[44px] pl-3.5 pr-9 py-2.5 rounded-none appearance-none bg-[#151821] text-base sm:text-sm text-white focus:outline-none focus:ring-1 focus:ring-blue-500"
+                  >
+                    {CAMEROON_ZONES.map((z) => (
+                      <option key={z} value={z} className="bg-[#151821] text-white">
+                        {z}
+                      </option>
+                    ))}
+                  </select>
+                  <ChevronDown
+                    size={15}
+                    className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-slate-400"
+                  />
+                </div>
               </div>
 
               <div className="md:col-span-9">
@@ -522,7 +535,7 @@ export const OpportunityRadarPage: React.FC<OpportunityRadarPageProps> = ({
                   value={leadAudience}
                   onChange={(e) => setLeadAudience(e.target.value)}
                   placeholder="Ex: Boutiques d'Akwa, PME, cliniques privées, étudiants, hôtels..."
-                  className="w-full px-3.5 py-2.5 rounded-xl bg-[#151821] text-sm text-white placeholder:text-slate-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
+                  className="w-full min-h-[44px] px-3.5 py-2.5 rounded-none bg-[#151821] text-base sm:text-sm text-white placeholder:text-slate-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
                 />
               </div>
 
@@ -531,7 +544,7 @@ export const OpportunityRadarPage: React.FC<OpportunityRadarPageProps> = ({
                   type="button"
                   disabled={isSearching}
                   onClick={() => void runLiveSearch('leads')}
-                  className="w-full py-2.5 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-sm font-semibold flex items-center justify-center gap-2 transition-colors whitespace-nowrap cursor-pointer"
+                  className="w-full min-h-[44px] py-2.5 px-4 rounded-none bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-sm font-semibold flex items-center justify-center gap-2 transition-colors whitespace-nowrap cursor-pointer"
                 >
                   {isSearching ? <Loader2 size={16} className="animate-spin" /> : <Search size={16} />}
                   <span>Trouver des clients</span>
@@ -539,8 +552,8 @@ export const OpportunityRadarPage: React.FC<OpportunityRadarPageProps> = ({
               </div>
             </div>
 
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="text-xs text-slate-400 mr-1">Réseaux analysés :</span>
+            <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+              <span className="text-xs text-slate-400 mr-1 w-full sm:w-auto">Réseaux analysés :</span>
               {SOCIAL_CHANNELS.map((ch) => {
                 const active = selectedChannels.includes(ch);
                 return (
@@ -548,7 +561,7 @@ export const OpportunityRadarPage: React.FC<OpportunityRadarPageProps> = ({
                     key={ch}
                     type="button"
                     onClick={() => toggleChannel(ch)}
-                    className={`px-2.5 py-1 rounded-md text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                    className={`min-h-[36px] sm:min-h-0 px-2.5 py-1.5 sm:py-1 rounded-none text-xs font-medium transition-colors cursor-pointer text-left whitespace-normal sm:whitespace-nowrap ${
                       active
                         ? 'bg-blue-500/20 text-blue-200'
                         : 'bg-[#151821] text-slate-400 hover:text-white'
@@ -565,7 +578,7 @@ export const OpportunityRadarPage: React.FC<OpportunityRadarPageProps> = ({
         {/* Tab 3: Profile, Products & Saved Bookmarks */}
         {activeTab === 'profile' && (
           <div className="space-y-6">
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5 sm:gap-4">
               <div>
                 <label className="block text-xs text-slate-400 mb-1.5">Nom complet</label>
                 <input
@@ -573,7 +586,7 @@ export const OpportunityRadarPage: React.FC<OpportunityRadarPageProps> = ({
                   value={profile.fullName}
                   onChange={(e) => setProfile({ ...profile, fullName: e.target.value })}
                   placeholder="Ex: Tchoumi Chilic Vitrice"
-                  className="w-full px-3.5 py-2.5 rounded-xl bg-[#151821] text-sm text-white focus:outline-none focus:ring-1 focus:ring-blue-500"
+                  className="w-full min-h-[44px] px-3.5 py-2.5 rounded-none bg-[#151821] text-base sm:text-sm text-white focus:outline-none focus:ring-1 focus:ring-blue-500"
                 />
               </div>
               <div>
@@ -583,7 +596,7 @@ export const OpportunityRadarPage: React.FC<OpportunityRadarPageProps> = ({
                   value={profile.city}
                   onChange={(e) => setProfile({ ...profile, city: e.target.value })}
                   placeholder="Douala, Yaoundé, Bafoussam..."
-                  className="w-full px-3.5 py-2.5 rounded-xl bg-[#151821] text-sm text-white focus:outline-none focus:ring-1 focus:ring-blue-500"
+                  className="w-full min-h-[44px] px-3.5 py-2.5 rounded-none bg-[#151821] text-base sm:text-sm text-white focus:outline-none focus:ring-1 focus:ring-blue-500"
                 />
               </div>
               <div className="md:col-span-2">
@@ -595,7 +608,7 @@ export const OpportunityRadarPage: React.FC<OpportunityRadarPageProps> = ({
                   value={profile.headline}
                   onChange={(e) => setProfile({ ...profile, headline: e.target.value })}
                   placeholder="Ex: Ingénieur Logiciel, Chercheur et Développeur en Intelligence Artificielle"
-                  className="w-full px-3.5 py-2.5 rounded-xl bg-[#151821] text-sm text-white focus:outline-none focus:ring-1 focus:ring-blue-500"
+                  className="w-full min-h-[44px] px-3.5 py-2.5 rounded-none bg-[#151821] text-base sm:text-sm text-white focus:outline-none focus:ring-1 focus:ring-blue-500"
                 />
               </div>
               <div className="md:col-span-2">
@@ -607,7 +620,7 @@ export const OpportunityRadarPage: React.FC<OpportunityRadarPageProps> = ({
                   value={profile.bio}
                   onChange={(e) => setProfile({ ...profile, bio: e.target.value })}
                   placeholder="Décrivez votre expérience, diplômes, projets majeurs..."
-                  className="w-full px-3.5 py-2.5 rounded-xl bg-[#151821] text-sm text-white focus:outline-none focus:ring-1 focus:ring-blue-500 resize-none"
+                  className="w-full px-3.5 py-2.5 rounded-none bg-[#151821] text-base sm:text-sm text-white focus:outline-none focus:ring-1 focus:ring-blue-500 resize-none"
                 />
               </div>
             </div>
@@ -621,13 +634,13 @@ export const OpportunityRadarPage: React.FC<OpportunityRadarPageProps> = ({
                 {profile.skills.map((sk) => (
                   <span
                     key={sk}
-                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#151821] text-xs text-slate-200"
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-none bg-[#151821] text-xs text-slate-200 max-w-full"
                   >
-                    <span>{sk}</span>
+                    <span className="truncate">{sk}</span>
                     <button
                       type="button"
                       onClick={() => handleRemoveSkill(sk)}
-                      className="text-slate-400 hover:text-red-400 cursor-pointer"
+                      className="text-slate-400 hover:text-red-400 cursor-pointer shrink-0 p-0.5"
                       aria-label={`Retirer ${sk}`}
                     >
                       <X size={12} />
@@ -635,7 +648,7 @@ export const OpportunityRadarPage: React.FC<OpportunityRadarPageProps> = ({
                   </span>
                 ))}
               </div>
-              <div className="flex gap-2 max-w-md">
+              <div className="flex gap-2 w-full max-w-md">
                 <input
                   type="text"
                   value={skillInput}
@@ -647,12 +660,12 @@ export const OpportunityRadarPage: React.FC<OpportunityRadarPageProps> = ({
                     }
                   }}
                   placeholder="Ajouter une compétence (ex: Flutter, PyTorch)..."
-                  className="flex-1 px-3 py-2 rounded-xl bg-[#151821] text-xs text-white focus:outline-none focus:ring-1 focus:ring-blue-500"
+                  className="flex-1 min-w-0 min-h-[42px] px-3 py-2 rounded-none bg-[#151821] text-base sm:text-xs text-white focus:outline-none focus:ring-1 focus:ring-blue-500"
                 />
                 <button
                   type="button"
                   onClick={handleAddSkill}
-                  className="px-3 py-2 rounded-xl bg-white/[0.08] hover:bg-white/[0.14] text-white text-xs font-medium flex items-center gap-1 cursor-pointer"
+                  className="min-h-[42px] px-3.5 py-2 rounded-none bg-white/[0.08] hover:bg-white/[0.14] text-white text-xs font-medium flex items-center gap-1 shrink-0 cursor-pointer"
                 >
                   <Plus size={14} />
                   <span>Ajouter</span>
@@ -669,7 +682,7 @@ export const OpportunityRadarPage: React.FC<OpportunityRadarPageProps> = ({
                 <div className="divide-y divide-white/[0.08]">
                   {profile.products.map((prod) => (
                     <div key={prod.id} className="py-2.5 flex items-center justify-between gap-3">
-                      <div className="min-w-0">
+                      <div className="min-w-0 flex-1">
                         <div className="text-xs font-semibold text-white truncate">{prod.name}</div>
                         <div className="text-[11px] text-slate-400 truncate">
                           {prod.priceFcfa || 'Prix à définir'} · {prod.zone} · {prod.targetAudience}
@@ -678,7 +691,7 @@ export const OpportunityRadarPage: React.FC<OpportunityRadarPageProps> = ({
                       <button
                         type="button"
                         onClick={() => handleRemoveProduct(prod.id)}
-                        className="p-1.5 rounded-lg text-slate-400 hover:text-red-400 hover:bg-red-500/10 cursor-pointer shrink-0"
+                        className="p-2 rounded-none text-slate-400 hover:text-red-400 hover:bg-red-500/10 cursor-pointer shrink-0"
                         aria-label="Supprimer le produit"
                       >
                         <Trash2 size={14} />
@@ -688,27 +701,27 @@ export const OpportunityRadarPage: React.FC<OpportunityRadarPageProps> = ({
                 </div>
               )}
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
                 <input
                   type="text"
                   value={newProdName}
                   onChange={(e) => setNewProdName(e.target.value)}
                   placeholder="Nom du produit *"
-                  className="px-3 py-2 rounded-xl bg-[#151821] text-xs text-white focus:outline-none focus:ring-1 focus:ring-blue-500"
+                  className="min-h-[42px] px-3 py-2 rounded-none bg-[#151821] text-base sm:text-xs text-white focus:outline-none focus:ring-1 focus:ring-blue-500"
                 />
                 <input
                   type="text"
                   value={newProdPrice}
                   onChange={(e) => setNewProdPrice(e.target.value)}
                   placeholder="Prix (ex: 15 000 FCFA)"
-                  className="px-3 py-2 rounded-xl bg-[#151821] text-xs text-white focus:outline-none focus:ring-1 focus:ring-blue-500"
+                  className="min-h-[42px] px-3 py-2 rounded-none bg-[#151821] text-base sm:text-xs text-white focus:outline-none focus:ring-1 focus:ring-blue-500"
                 />
                 <input
                   type="text"
                   value={newProdZone}
                   onChange={(e) => setNewProdZone(e.target.value)}
                   placeholder="Zone (ex: Douala Akwa)"
-                  className="px-3 py-2 rounded-xl bg-[#151821] text-xs text-white focus:outline-none focus:ring-1 focus:ring-blue-500"
+                  className="min-h-[42px] px-3 py-2 rounded-none bg-[#151821] text-base sm:text-xs text-white focus:outline-none focus:ring-1 focus:ring-blue-500"
                 />
                 <div className="flex gap-2">
                   <input
@@ -716,12 +729,12 @@ export const OpportunityRadarPage: React.FC<OpportunityRadarPageProps> = ({
                     value={newProdAudience}
                     onChange={(e) => setNewProdAudience(e.target.value)}
                     placeholder="Cible (ex: PME, Étudiants)"
-                    className="flex-1 min-w-0 px-3 py-2 rounded-xl bg-[#151821] text-xs text-white focus:outline-none focus:ring-1 focus:ring-blue-500"
+                    className="flex-1 min-w-0 min-h-[42px] px-3 py-2 rounded-none bg-[#151821] text-base sm:text-xs text-white focus:outline-none focus:ring-1 focus:ring-blue-500"
                   />
                   <button
                     type="button"
                     onClick={handleAddProduct}
-                    className="px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-medium shrink-0 cursor-pointer"
+                    className="min-h-[42px] px-3.5 py-2 rounded-none bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-medium shrink-0 cursor-pointer flex items-center justify-center"
                     aria-label="Ajouter un produit"
                   >
                     <Plus size={14} />
@@ -730,7 +743,7 @@ export const OpportunityRadarPage: React.FC<OpportunityRadarPageProps> = ({
               </div>
             </div>
 
-            <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-white/[0.08]">
+            <div className="flex flex-col-reverse sm:flex-row items-stretch sm:items-center justify-between gap-2.5 pt-3 border-t border-white/[0.08]">
               <button
                 type="button"
                 onClick={() =>
@@ -738,16 +751,16 @@ export const OpportunityRadarPage: React.FC<OpportunityRadarPageProps> = ({
                     `Analyse mon profil professionnel (${profile.fullName || 'moi'} — ${profile.headline || 'mon parcours'}, compétences : ${profile.skills.join(', ') || 'à préciser'}, ville : ${profile.city || 'Douala'}, Cameroun) et donne-moi un plan d'action carrière + mon CV Word optimisé.`
                   )
                 }
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white/[0.06] hover:bg-white/[0.11] text-xs font-medium text-slate-200 cursor-pointer"
+                className="w-full sm:w-auto min-h-[44px] inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 rounded-none bg-white/[0.06] hover:bg-white/[0.11] text-xs font-medium text-slate-200 cursor-pointer"
               >
-                <Sparkles size={14} className="text-blue-400" />
+                <Sparkles size={14} className="text-blue-400 shrink-0" />
                 <span>Générer mon CV Word depuis ce profil</span>
               </button>
 
               <button
                 type="button"
                 onClick={handleSaveProfile}
-                className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-[#2563eb] hover:bg-[#3b82f6] text-white text-xs sm:text-sm font-semibold cursor-pointer"
+                className="w-full sm:w-auto min-h-[44px] inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-none bg-[#2563eb] hover:bg-[#3b82f6] text-white text-sm font-semibold cursor-pointer"
               >
                 {profileSavedToast ? <Check size={15} /> : null}
                 <span>{profileSavedToast ? 'Profil mémorisé' : 'Enregistrer le profil'}</span>
@@ -794,7 +807,7 @@ export const OpportunityRadarPage: React.FC<OpportunityRadarPageProps> = ({
             )}
 
             {searchError && (
-              <div className="py-4 px-4 rounded-xl bg-red-500/10 text-xs sm:text-sm text-red-200 flex flex-wrap items-center justify-between gap-3">
+              <div className="py-4 px-4 rounded-none bg-red-500/10 text-xs sm:text-sm text-red-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div className="flex items-start gap-2.5 min-w-0 flex-1">
                   <AlertCircle size={16} className="text-red-400 shrink-0 mt-0.5" />
                   <span>{searchError}</span>
@@ -803,7 +816,7 @@ export const OpportunityRadarPage: React.FC<OpportunityRadarPageProps> = ({
                   <button
                     type="button"
                     onClick={() => onRequestUpgradePlan('pro')}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-amber-400 hover:bg-amber-300 text-black text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer transition-colors"
+                    className="w-full sm:w-auto min-h-[40px] inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-none bg-amber-400 hover:bg-amber-300 text-black text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer transition-colors"
                   >
                     <Crown size={14} />
                     <span>Passer au Plan Pro</span>

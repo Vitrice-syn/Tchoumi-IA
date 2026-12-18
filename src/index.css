@@ -39,6 +39,22 @@
   box-sizing: border-box;
 }
 
+/* Sharp corners on Tchoumi Radar controls across all browsers (including iOS/Android native form controls) */
+.radar-sharp nav,
+.radar-sharp button,
+.radar-sharp input,
+.radar-sharp select,
+.radar-sharp textarea {
+  border-radius: 0 !important;
+}
+
+.radar-sharp input,
+.radar-sharp select,
+.radar-sharp textarea {
+  -webkit-appearance: none;
+  appearance: none;
+}
+
 .prose {
   max-width: 100% !important;
 }

@@ -221,8 +221,8 @@ export const OpportunityRadarCard: React.FC<OpportunityRadarCardProps> = ({
             return (
               <article key={item.id} className="py-5 first:pt-4 space-y-2.5">
                 {/* Title Row + Quiet Status Label */}
-                <div className="flex flex-wrap items-baseline justify-between gap-2">
-                  <h4 className="text-[15px] sm:text-base font-semibold text-white leading-snug">
+                <div className="flex flex-col sm:flex-row sm:items-baseline justify-between gap-1 sm:gap-2">
+                  <h4 className="text-[15px] sm:text-base font-semibold text-white leading-snug break-words">
                     <span className="tabular-nums mr-1.5">{idx + 1}.</span>
                     <span>{item.title}</span>
                     {item.companyOrLead &&
@@ -437,26 +437,26 @@ export const OpportunityRadarCard: React.FC<OpportunityRadarCardProps> = ({
 
           <div className="divide-y divide-white/[0.08]">
             {organizations.map((org, idx) => (
-              <div key={org.key} className="py-3.5 flex items-center gap-4">
+              <div key={org.key} className="py-3.5 flex items-start sm:items-center gap-3 sm:gap-4">
                 <div
-                  className={`w-12 h-12 sm:w-14 sm:h-14 rounded-xl bg-gradient-to-br ${
+                  className={`w-11 h-11 sm:w-14 sm:h-14 rounded-none bg-gradient-to-br ${
                     ORG_TILE_PALETTES[idx % ORG_TILE_PALETTES.length]
                   } flex items-center justify-center font-semibold text-sm sm:text-base tracking-wide shrink-0 select-none`}
                   aria-hidden="true"
                 >
                   {getOrgMonogram(org.name)}
                 </div>
-                <div className="min-w-0 space-y-0.5">
+                <div className="min-w-0 flex-1 space-y-0.5">
                   <a
                     href={org.url}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1.5 text-sm sm:text-[15px] font-semibold text-white hover:text-blue-300 underline decoration-dotted decoration-slate-400/80 underline-offset-4 transition-colors"
+                    className="inline-flex items-center gap-1.5 max-w-full text-sm sm:text-[15px] font-semibold text-white hover:text-blue-300 underline decoration-dotted decoration-slate-400/80 underline-offset-4 transition-colors"
                   >
                     <span className="truncate">{org.name}</span>
                     <ExternalLink size={12} className="text-slate-400 shrink-0" />
                   </a>
-                  <p className="text-[13px] text-slate-400 line-clamp-2 leading-relaxed">
+                  <p className="text-[13px] text-slate-400 line-clamp-2 leading-relaxed break-words">
                     {[org.location, org.sector].filter(Boolean).join(' – ')}
                     {org.description ? ` · ${org.description}` : ''}
                   </p>
@@ -473,14 +473,14 @@ export const OpportunityRadarCard: React.FC<OpportunityRadarCardProps> = ({
           <div className="text-xs font-medium text-slate-400">
             Sources web vérifiées ({payload.sources.length})
           </div>
-          <div className="flex flex-wrap gap-x-5 gap-y-1.5">
+          <div className="flex flex-wrap gap-x-4 sm:gap-x-5 gap-y-2">
             {payload.sources.slice(0, 8).map((src, idx) => (
               <a
                 key={`${src.url}_${idx}`}
                 href={src.url}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="inline-flex items-center gap-1.5 text-xs text-slate-300 hover:text-white underline decoration-dotted decoration-slate-500 underline-offset-4 max-w-[260px] truncate"
+                className="inline-flex items-center gap-1.5 text-xs text-slate-300 hover:text-white underline decoration-dotted decoration-slate-500 underline-offset-4 max-w-full sm:max-w-[260px] truncate"
               >
                 <Globe size={11} className="shrink-0 text-slate-400" />
                 <span className="truncate">
